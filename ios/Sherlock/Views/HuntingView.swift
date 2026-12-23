@@ -1,0 +1,175 @@
+import SwiftUI
+
+/// Shown while a hunt is running: progress, live stats and results streaming in.
+struct HuntingView: View {
+    @EnvironmentObject private var store: SherlockStore
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topBar
+
+            ScrollView {
+                VStack(spacing: 16) {
+                    progressCard
+                    statsRow
+                    liveSection
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 28)
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    // MARK: Top bar
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Image("BrandMark")
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 36, height: 36)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("HUNTING")
+                    .font(.system(size: 10.5, weight: .heavy, design: .rounded))
+                    .tracking(1.4)
+                    .foregroundStyle(Color.gold)
+                Text("@\(store.username)")
+                    .font(.system(size: 17, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Color.textPrimary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Button {
+                store.cancelHunt()
+            } label: {
+                Text(store.cancelRequested ? "Cancelling…" : "Cancel")
+                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(store.cancelRequested ? Color.textFaint : Color(hex: 0xFCA5A5))
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 9)
+                    .background(
+                        Capsule().fill(Color(hex: 0xF87171, opacity: store.cancelRequested ? 0.05 : 0.10))
+                    )
+                    .overlay(
+                        Capsule().stroke(
+                            Color(hex: 0xB04141, opacity: store.cancelRequested ? 0.35 : 0.85),
+                            lineWidth: 1
+                        )
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(store.cancelRequested)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 10)
+        .padding(.bottom, 12)
+        .frame(maxWidth: 600)
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: Progress
+
+    private var progressFraction: Double {
+        store.totalSites > 0 ? min(1, Double(store.results.count) / Double(store.totalSites)) : 0
+    }
+
+    private var progressCard: some View {
+        VStack(spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(store.results.count)")
+                    .font(.system(size: 44, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Color.textPrimary)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                Text("of \(store.totalSites) sites checked")
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.textMuted)
+                Spacer(minLength: 4)
+                Text(clockText(store.elapsed))
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.textSoft)
+                    .monospacedDigit()
+            }
+
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.surface2)
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.goldDeep, Color.gold, Color.goldBright],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(8, geometry.size.width * progressFraction))
+                        .animation(.easeOut(duration: 0.25), value: progressFraction)
+                }
+            }
+            .frame(height: 10)
+
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(Color.gold)
+                Text(store.cancelRequested ? "Wrapping up collected results…" : "Probing sites in parallel — found profiles float to the top")
+                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(Color.textMuted)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(18)
+        .card()
+    }
+
+    // MARK: Stats
+
+    private var statsRow: some View {
+        let counts = store.counts
+        return HStack(spacing: 10) {
+            StatTile(value: "\(counts.claimed)", caption: "Claimed", tint: .mint)
+            StatTile(value: "\(counts.available)", caption: "Available", tint: .slate)
+            StatTile(value: "\(counts.issues)", caption: "Issues", tint: .amber)
+        }
+    }
+
+    // MARK: Live feed
+
+    private var liveSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("LIVE RESULTS")
+                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    .tracking(1.4)
+                    .foregroundStyle(Color.textMuted)
+                Spacer()
+                if store.counts.claimed > 0 {
+                    Text("\(store.counts.claimed) claimed so far")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.mint)
+                }
+            }
+            .padding(.horizontal, 2)
+
+            if store.results.isEmpty {
+                VStack(spacing: 12) {
+                    ProgressView().tint(Color.gold)
+                    Text("Waiting for the first responses…")
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(Color.textMuted)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 46)
+                .card(radius: 16)
+            } else {
+                LazyVStack(spacing: 8) {
+                    ForEach(store.visibleResults) { result in
+                        ResultRow(result: result)
+                    }
+                }
+            }
+        }
+    }
+}

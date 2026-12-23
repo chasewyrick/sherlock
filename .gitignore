@@ -45,3 +45,17 @@ tests/.excluded_sites
 
 # Vim swap files
 *.swp
+
+
+# ---- Windows desktop app -------------------------------------------------
+.venv/
+desktop/build/
+desktop/dist/
+desktop/scripts/preview_*.png
+desktop/assets/preview_*.png
+
+# ---- iOS app -------------------------------------------------------------
+ios/build/
+ios/DerivedData/
+ios/Payload/
+ios/*.ipa

@@ -1,0 +1,49 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [master, main]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/build-ios.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: build-sherlock-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build unsigned Sherlock.ipa
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Regenerate app icon (best effort)
+        run: |
+          python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet --user pillow || true
+          python3 desktop/scripts/make_icons.py || true
+
+      - name: Build Sherlock.app (unsigned) and package Sherlock-unsigned.ipa
+        run: |
+          chmod +x ios/scripts/make_ipa.sh
+          ./ios/scripts/make_ipa.sh
+
+      - name: Inspect IPA
+        run: |
+          unzip -l ios/build/Sherlock-unsigned.ipa | head -n 40
+          echo "--- bundle contents ---"
+          unzip -l ios/build/Sherlock-unsigned.ipa | grep -E "data\.json|Assets\.car|Info\.plist" || true
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sherlock-unsigned-ipa
+          path: ios/build/Sherlock-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
