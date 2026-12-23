@@ -62,7 +62,8 @@ enum SherlockEngine {
             var inFlight = 0
 
             while nextIndex < sites.count || inFlight > 0 {
-                if Task.isCancelled || await isCancelled() { break }
+                if Task.isCancelled { break }
+                if await isCancelled() { break }
                 while inFlight < limit && nextIndex < sites.count {
                     let site = sites[nextIndex]
                     nextIndex += 1
@@ -76,7 +77,8 @@ enum SherlockEngine {
                 inFlight -= 1
                 // Cancelling the parent task makes the in-flight URLSession calls fail fast,
                 // which wakes `group.next()`; drop whatever just returned and stop here.
-                if Task.isCancelled || await isCancelled() { break }
+                if Task.isCancelled { break }
+                if await isCancelled() { break }
                 if let result = finished ?? nil {
                     collected.append(result)
                     await onResult(result)
