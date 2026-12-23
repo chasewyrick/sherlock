@@ -5,3 +5,7 @@ requests>=2.31
 requests-futures>=1.0.0
 colorama>=0.4.6
 tomli>=2.0.1
+
+# Build-time only: regenerates desktop/assets/* and the iOS AppIcon/BrandMark.
+# (Not bundled into the frozen executable: PIL is excluded in sherlock.spec.)
+pillow>=10.0
