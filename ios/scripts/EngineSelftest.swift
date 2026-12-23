@@ -137,7 +137,11 @@ struct EngineSelftest {
                 "request_method": .string("POST"),
                 "request_payload": .object(["username": .string("{}")]),
             ]),
-            "WafBlocked": entry("/waf", ["errorType": .string("status_code")]),
+            // The upstream engine probes pure status_code sites with HEAD (no body), so request
+            // GET explicitly here to exercise WAF fingerprint detection on the response body.
+            "WafBlocked": entry("/waf", [
+                "errorType": .string("status_code"), "request_method": .string("GET"),
+            ]),
             "IllegalName": entry("/claimed", [
                 "errorType": .string("status_code"), "regexCheck": .string("^[a-z]+$"),
             ]),
