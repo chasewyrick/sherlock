@@ -13,7 +13,7 @@ enum SherlockEngine {
 
     /// WAF fingerprints copied from `sherlock_project/query.py` (keep in sync with upstream).
     private static let wafSignatures: [String] = [
-        r".loading-spinner{visibility:hidden}body.no-js .challenge-running{display:none}body.dark{background-color:#222;color:#d9d9d9}body.dark a{color:#fff}body.dark a:hover{color:#ee730a;text-decoration:underline}body.dark .lds-ring div{border-color:#999 transparent transparent}body.dark .font-red{color:#b20f03}body.dark",
+        #".loading-spinner{visibility:hidden}body.no-js .challenge-running{display:none}body.dark{background-color:#222;color:#d9d9d9}body.dark a{color:#fff}body.dark a:hover{color:#ee730a;text-decoration:underline}body.dark .lds-ring div{border-color:#999 transparent transparent}body.dark .font-red{color:#b20f03}body.dark"#,
         #"<span id="challenge-error-text">"#,
         "AwsWafIntegration.forceRefreshToken",
         #"{return l.onPageView}}),Object.defineProperty(r,"perimeterxIdentifiers",{enumerable:"#,
@@ -67,7 +67,7 @@ enum SherlockEngine {
                     let site = sites[nextIndex]
                     nextIndex += 1
                     inFlight += 1
-                    group.addTask {
+                    group.addTask { () -> SiteResult? in
                         await probe(site: site, username: username, timeout: timeout, session: session)
                     }
                 }

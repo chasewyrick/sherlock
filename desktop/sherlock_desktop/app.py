@@ -70,7 +70,10 @@ def main(argv: list[str] | None = None) -> int:
         try:
             import ctypes
 
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("chasewyrick.Sherlock.Desktop.1")
+            setter = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
+            setter.argtypes = [ctypes.c_wchar_p]
+            setter.restype = ctypes.c_long
+            setter("chasewyrick.Sherlock.Desktop.1")
         except Exception:
             pass
 

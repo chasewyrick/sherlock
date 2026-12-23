@@ -427,14 +427,18 @@ class MainWindow(QMainWindow):
 
             hwnd = int(self.winId())
             dwmapi = ctypes.windll.dwmapi
+            set_attr = dwmapi.DwmSetWindowAttribute
+            set_attr.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
+            set_attr.restype = ctypes.c_long
+
             on = ctypes.c_int(1)
             for attr in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE (Win11 22H2+ / older Win10)
-                if dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(on), ctypes.sizeof(on)) == 0:
+                if set_attr(hwnd, attr, ctypes.byref(on), ctypes.sizeof(on)) == 0:
                     break
             caption = ctypes.c_uint(0x00170F0B)  # COLORREF 0x00BBGGRR for #0B0F17
-            dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(caption), ctypes.sizeof(caption))
+            set_attr(hwnd, 35, ctypes.byref(caption), ctypes.sizeof(caption))
             text_color = ctypes.c_uint(0x00F7EDE8)  # #E8EDF7
-            dwmapi.DwmSetWindowAttribute(hwnd, 36, ctypes.byref(text_color), ctypes.sizeof(text_color))
+            set_attr(hwnd, 36, ctypes.byref(text_color), ctypes.sizeof(text_color))
         except Exception:
             pass
 
