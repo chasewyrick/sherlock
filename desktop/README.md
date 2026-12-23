@@ -9,7 +9,7 @@ A native dark-themed Windows app (Python + PySide6) around the Sherlock username
 - **Live hunt** — username box + **Hunt** button (or Enter). 20 parallel requests via the upstream engine; each result appears immediately.
 - **Status-aware results table** — site + domain, colour-coded pill (Claimed / Available / Unknown / Blocked / Invalid), response time, clickable **Open ↗** link. Claimed rows get a green accent and sort first by default; click headers to sort by site, status, time or link.
 - **Summary cards** — Claimed, Available, Unknown / blocked, Sites checked (`n / total`).
-- **Progress row** — activity text, animated progress bar, elapsed clock (`m:ss`), **Cancel** (keeps partial results).
+- **Progress row** — activity text, animated progress bar, elapsed clock (`m:ss`), **Cancel** (keeps partial results and leaves the bar where it stopped). Closing the window mid-hunt never hangs on slow requests: the worker is detached and the process exits cleanly.
 - **Scopes** — All sites, Popular sites (curated preset), Custom sites (searchable checklist dialog with *Popular only* preset). NSFW sites are excluded unless **Include NSFW sites** is ticked.
 - **Options** — per-site timeout (5–180 s), optional HTTP/SOCKS proxy, include NSFW.
 - **Filters** — All / Claimed / Available / Issues chips + quick site/domain search, with a friendly empty-state when nothing matches.
@@ -77,7 +77,7 @@ desktop/
     mainwindow.py     MainWindow: layout, state machine, actions, updates, exports
     selftest.py       run_selftest() and run_smoke()
   scripts/make_icons.py   procedural icons: sherlock.ico, PNGs, and the iOS AppIcon + BrandMark
-  assets/               generated icons committed for convenience
+  assets/               generated icons + UI glyphs (chevrons, checkmark, sort arrows) committed for convenience
   launcher.py           frozen-app entry script
   sherlock.spec         PyInstaller spec (bundles data.json, pyproject.toml, assets; trims unused Qt modules/pandas)
   build_windows.ps1     one-command build

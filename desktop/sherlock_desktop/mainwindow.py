@@ -52,6 +52,12 @@ from .widgets import (
 FILTERS = [("all", "All"), ("claimed", "Claimed"), ("available", "Available"), ("issues", "Issues")]
 OPEN_ALL_LIMIT = 12
 
+# Workers that were still blocked in an HTTP request when the window closed.
+# They are detached from the window and kept alive here until the process exits
+# (app.py calls os._exit once the Qt event loop returns), so Qt never destroys a
+# running QThread.
+_LINGERING_WORKERS: list[SearchWorker] = []
+
 
 def fmt_elapsed(seconds: float) -> str:
     seconds = max(0, int(round(seconds)))
@@ -332,19 +338,16 @@ class MainWindow(QMainWindow):
             hero.setPixmap(hero_pix.scaled(132, 132, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
             hero.setAlignment(Qt.AlignmentFlag.AlignHCenter)
             el.addWidget(hero)
-        empty_title = QLabel("No hunts yet")
-        empty_title.setFont(theme.font(16, QFont.Weight.Bold))
-        empty_title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        el.addWidget(empty_title)
-        empty_sub = QLabel(
-            "Type a username above and press Hunt. Sherlock probes hundreds of sites in parallel\n"
-            "and streams in every profile it finds — claimed accounts first."
-        )
-        empty_sub.setObjectName("muted")
-        empty_sub.setFont(theme.font(9.5))
-        empty_sub.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        empty_sub.setWordWrap(True)
-        el.addWidget(empty_sub)
+        self.empty_title = QLabel("No hunts yet")
+        self.empty_title.setFont(theme.font(16, QFont.Weight.Bold))
+        self.empty_title.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        el.addWidget(self.empty_title)
+        self.empty_sub = QLabel("")
+        self.empty_sub.setObjectName("muted")
+        self.empty_sub.setFont(theme.font(9.5))
+        self.empty_sub.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.empty_sub.setWordWrap(True)
+        el.addWidget(self.empty_sub)
         self.recent_container = QWidget()
         self.recent_layout = QGridLayout(self.recent_container)
         self.recent_layout.setContentsMargins(0, 14, 0, 0)
@@ -472,7 +475,7 @@ class MainWindow(QMainWindow):
                 chosen = dlg.selected()
                 if chosen:
                     self.custom_sites = chosen
-                    self.scope_combo.setItemText(self.SCOPE_CUSTOM, f"Custom sites ({len(chosen)})…")
+                    self._set_custom_scope_text(f"Custom sites ({len(chosen)})…")
                     self._last_scope = self.SCOPE_CUSTOM
                     self._flash(f"Custom site selection: {len(self._active_site_data())} sites will be checked.", timeout_ms=3500)
                     return
@@ -486,6 +489,12 @@ class MainWindow(QMainWindow):
             self._flash(f"Scope set to popular sites — {len(self._active_site_data())} sites will be checked.", timeout_ms=3000)
         else:
             self._flash(f"Scope set to all sites — {len(self._active_site_data())} sites will be checked.", timeout_ms=3000)
+
+    def _set_custom_scope_text(self, text: str) -> None:
+        """Set the Custom scope label and grow the combo so the text is never clipped."""
+        self.scope_combo.setItemText(self.SCOPE_CUSTOM, text)
+        needed = self.scope_combo.fontMetrics().horizontalAdvance(text) + 58
+        self.scope_combo.setMinimumWidth(max(156, needed))
 
     def _start_exclusions_fetch(self) -> None:
         if os.environ.get("SHERLOCK_OFFLINE") == "1":
@@ -594,6 +603,7 @@ class MainWindow(QMainWindow):
         self.cancel_btn.setEnabled(running)
         self.cancel_btn.setText("Cancel")
         self.cancel_btn.setVisible(running)
+        self.history_btn.setEnabled(not running)
         if running:
             self.progress_widget.show()
 
@@ -616,7 +626,9 @@ class MainWindow(QMainWindow):
             f'{c["total"]}<span style="font-size:10pt;color:{theme.FAINT};"> / {self.scope_count}</span>'
         )
         self.progress_bar.setValue(c["total"])
-        self.activity_label.setText(f"Hunting ‘{self.current_username}’ — {c['total']} of {self.scope_count} checked")
+        # Keep the "Cancelling…" message visible while late results trickle in.
+        if self.worker is None or not self.worker.cancelled:
+            self.activity_label.setText(f"Hunting ‘{self.current_username}’ — {c['total']} of {self.scope_count} checked")
         self._refresh_no_match()
 
     def _on_tick(self) -> None:
@@ -664,7 +676,9 @@ class MainWindow(QMainWindow):
         if worker is not None:
             worker.wait(800)
         self.last_summary = summary
-        self.progress_bar.setValue(self.progress_bar.maximum())
+        # A cancelled hunt keeps the partial bar where it stopped; a finished one fills up.
+        if not cancelled:
+            self.progress_bar.setValue(self.progress_bar.maximum())
         self._set_running(False)
         c = summary["counts"]
         total = summary["total_sites"]
@@ -728,6 +742,18 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------- history
     def _refresh_recent_empty(self) -> None:
+        if self.history:
+            self.empty_title.setText("Ready for another hunt")
+            self.empty_sub.setText(
+                "Pick a recent hunt below or type a new username above. Sherlock probes hundreds of sites in parallel\n"
+                "and streams in every profile it finds — claimed accounts first."
+            )
+        else:
+            self.empty_title.setText("No hunts yet")
+            self.empty_sub.setText(
+                "Type a username above and press Hunt. Sherlock probes hundreds of sites in parallel\n"
+                "and streams in every profile it finds — claimed accounts first."
+            )
         lay = self.recent_layout
         while lay.count():
             item = lay.takeAt(0)
@@ -767,7 +793,7 @@ class MainWindow(QMainWindow):
                 act.triggered.connect(lambda checked=False, u=entry["username"]: self._start_hunt(u))
             menu.addSeparator()
             clear = menu.addAction("Clear history")
-            clear.triggered.connect(self._clear_history)
+            clear.triggered.connect(lambda checked=False: self._clear_history())
         pos = self.history_btn.mapToGlobal(QPoint(0, self.history_btn.height() + 4))
         menu.exec(pos)
 
@@ -903,10 +929,10 @@ class MainWindow(QMainWindow):
             self.custom_sites = {n for n in self.custom_sites if n in data} or None
             if self.custom_sites is None:
                 self.scope_combo.setCurrentIndex(self.SCOPE_ALL)
-                self.scope_combo.setItemText(self.SCOPE_CUSTOM, "Custom sites…")
+                self._set_custom_scope_text("Custom sites…")
                 self._last_scope = self.SCOPE_ALL
             else:
-                self.scope_combo.setItemText(self.SCOPE_CUSTOM, f"Custom sites ({len(self.custom_sites)})…")
+                self._set_custom_scope_text(f"Custom sites ({len(self.custom_sites)})…")
         self._refresh_site_count()
         self._flash(f"Site list updated — {len(self.site_data)} sites from the latest upstream manifest.", timeout_ms=5000)
 
@@ -922,10 +948,23 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------- exit
     def closeEvent(self, event):  # noqa: N802
         self.tick_timer.stop()
-        if self.worker is not None:
-            self.worker.cancel()
-            self.worker.wait(2000)
+        worker = self.worker
+        if worker is not None:
+            self.worker = None
+            worker.cancel()
+            if not worker.wait(1500):
+                # A request can stay blocked until its timeout even after cancel;
+                # never let the window/Qt destroy a running QThread. Detach it and
+                # let the process exit handle it (see _LINGERING_WORKERS).
+                worker.setParent(None)
+                for signal in (worker.site_done, worker.hunt_done, worker.hunt_failed,
+                               worker.hunt_cancelled, worker.finished):
+                    try:
+                        signal.disconnect()
+                    except (RuntimeError, TypeError):
+                        pass
+                _LINGERING_WORKERS.append(worker)
         for w in (self.update_worker, self.excl_worker):
             if w is not None:
-                w.wait(600)
+                w.wait(800)
         super().closeEvent(event)

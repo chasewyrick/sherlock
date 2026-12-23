@@ -21,7 +21,7 @@ A native SwiftUI app for iOS 17+ that runs the Sherlock username hunt **entirely
   - `regexCheck` usernames that cannot exist are reported as **Invalid** without a request.
   - Cloudflare / AWS WAF / PerimeterX fingerprints mark a result **Blocked**.
   - Timeouts and connection failures become **Unknown** with a context string ("Timeout Error", "Error Connecting", …).
-  - 20 requests in flight via a sliding-window `TaskGroup`; cancellation cancels in-flight tasks.
+  - 20 requests in flight via a sliding-window `TaskGroup`; **Cancel is immediate** — it sets the cancel flag and cancels the hunt task, which cancels the in-flight `URLSession` requests so the engine wakes up and keeps only the results that already completed.
 - **Site list updates** — Settings → *Update site list from GitHub* downloads the newest manifest, validates it (≥100 valid entries) and caches it in Application Support. The bundled copy always works offline. Upstream's exclusion list is fetched once at launch (best effort).
 - **Persistence** — settings, custom site selection and the last 14 hunts are stored in `UserDefaults`.
 - **Networking note** — `Info.plist` sets `NSAllowsArbitraryLoads` because a handful of legacy sites in the upstream manifest only serve `http://`. Everything else is standard HTTPS.
@@ -49,7 +49,9 @@ ios/
 │   ├── Views/SitePickerView.swift custom-site checklist
 │   ├── Resources/data.json        bundled site manifest (copy of sherlock_project/resources/data.json)
 │   └── Assets.xcassets/           AppIcon (1024 opaque), BrandMark, AccentColor
-└── scripts/make_ipa.sh            macOS: build + package unsigned Sherlock-unsigned.ipa
+├── scripts/make_ipa.sh            macOS: build + package unsigned Sherlock-unsigned.ipa
+├── scripts/EngineSelftest.swift   runtime self-test for the Swift engine (run in CI via xcrun swiftc)
+└── scripts/fixture_server.py      stdlib-only HTTP fixtures used by EngineSelftest
 ```
 
 Bundle identifier: `com.chasewyrick.sherlock` · Display name: **Sherlock** · iPhone only, portrait · Deployment target iOS 17.0 · Swift 5 mode.
@@ -74,7 +76,7 @@ On a Mac with Xcode:
 
 ### GitHub Actions (no Mac needed)
 
-`.github/workflows/build-ios.yml` runs on `macos-latest` for every push touching `ios/**` (and via *Run workflow*). It regenerates the icon (best effort), runs `xcodebuild` with code signing disabled for `generic/platform=iOS`, packages `Payload/` into `Sherlock-unsigned.ipa` and uploads the **Sherlock-unsigned-ipa** artifact. Download it, then install with your sideloading tool of choice (AltStore, Sideloadly, TrollStore, etc.) — you sign it with your own Apple ID/certificate.
+`.github/workflows/build-ios.yml` runs on `macos-15-intel` (Intel macOS 15 image with Xcode 16; switch to `macos-15` / `macos-latest` for arm64) for every push touching `ios/**` (and via *Run workflow*). Before building the app it compiles and runs **`ios/scripts/EngineSelftest.swift`** with `xcrun swiftc` against a local Python fixture server (`fixture_server.py`): that exercises the real engine end-to-end — every detection mode (`status_code`, `message` incl. windows-1252 bodies, `response_url`), POST payload interpolation, regex rejection, WAF fingerprinting, timeouts and prompt cancel — plus manifest decoding and classification unit checks. Then it regenerates the icon (best effort), runs `xcodebuild` with code signing disabled for `generic/platform=iOS`, packages `Payload/` into `Sherlock-unsigned.ipa` and uploads the **Sherlock-unsigned-ipa** artifact. Download it, then install with your sideloading tool of choice (AltStore, Sideloadly, TrollStore, etc.) — you sign it with your own Apple ID/certificate.
 
 Icons are generated procedurally and committed, so the build does not depend on Pillow:
 

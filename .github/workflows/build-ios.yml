@@ -27,6 +27,16 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
+      - name: Engine self-test (Swift engine against local fixtures)
+        run: |
+          python3 -m py_compile ios/scripts/fixture_server.py
+          mkdir -p ios/build
+          xcrun swiftc -O -o ios/build/engine_selftest \
+            ios/Sherlock/Models/Models.swift \
+            ios/Sherlock/Services/SherlockEngine.swift \
+            ios/scripts/EngineSelftest.swift
+          ./ios/build/engine_selftest
+
       - name: Regenerate app icon (best effort)
         run: |
           python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet --user pillow || true

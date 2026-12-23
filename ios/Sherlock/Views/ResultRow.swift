@@ -35,6 +35,9 @@ struct ResultRow: View {
                             }
                             .font(.system(size: 12, weight: .bold, design: .rounded))
                             .foregroundStyle(Color.gold)
+                            .padding(.vertical, 5)
+                            .padding(.leading, 10)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }

@@ -68,6 +68,8 @@ struct HomeView: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Color.textPrimary)
                 .lineSpacing(2)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
 
             Text("Sherlock checks one username across hundreds of sites in seconds and streams back every profile it finds.")
                 .font(.system(size: 14, weight: .regular, design: .rounded))

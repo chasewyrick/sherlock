@@ -62,6 +62,8 @@ struct ResultsView: View {
                 Text(summaryLine)
                     .font(.system(size: 13, weight: .medium, design: .rounded))
                     .foregroundStyle(Color.textMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             Spacer(minLength: 6)
             Button {
@@ -172,18 +174,14 @@ struct ResultsView: View {
         return Group {
             if rows.isEmpty {
                 VStack(spacing: 10) {
-                    Image(systemName: store.results.isEmpty ? "wifi.exclamationmark" : "line.3.horizontal.decrease.circle")
+                    Image(systemName: emptyIcon)
                         .font(.system(size: 26, weight: .semibold))
                         .foregroundStyle(Color.textFaint)
-                    Text(
-                        store.results.isEmpty
-                            ? "No site answered in this hunt. Check your connection and try again with a longer timeout."
-                            : "No sites match the current filter."
-                    )
-                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(Color.textMuted)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 18)
+                    Text(emptyMessage)
+                        .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                        .foregroundStyle(Color.textMuted)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 18)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 40)
@@ -196,6 +194,23 @@ struct ResultsView: View {
                 }
             }
         }
+    }
+
+    private var emptyIcon: String {
+        if store.results.isEmpty {
+            return store.wasCancelled ? "xmark.circle" : "wifi.exclamationmark"
+        }
+        return "line.3.horizontal.decrease.circle"
+    }
+
+    private var emptyMessage: String {
+        if store.results.isEmpty {
+            if store.wasCancelled {
+                return "Hunt cancelled before any site answered. Try again when you're ready."
+            }
+            return "No site answered in this hunt. Check your connection and try again with a longer timeout."
+        }
+        return "No sites match the current filter."
     }
 
     // MARK: Bottom bar
@@ -225,25 +240,11 @@ struct ResultsView: View {
 
             if let exportURL = store.exportURL {
                 ShareLink(item: exportURL) {
-                    HStack(spacing: 7) {
-                        Image(systemName: "square.and.arrow.up")
-                        Text("Export CSV")
-                    }
-                    .font(.system(size: 14, weight: .heavy, design: .rounded))
-                    .foregroundStyle(Color.inkOnGold)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 46)
-                    .background(
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color.goldBright, Color.gold],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                    )
+                    exportLabel(active: true)
                 }
+            } else {
+                // Keep the bar balanced when there is nothing to export yet.
+                exportLabel(active: false)
             }
         }
         .padding(.horizontal, 20)
@@ -255,6 +256,35 @@ struct ResultsView: View {
         .overlay(alignment: .top) {
             Rectangle().fill(Color.stroke.opacity(0.8)).frame(height: 1)
         }
+    }
+
+    private func exportLabel(active: Bool) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: "square.and.arrow.up")
+            Text("Export CSV")
+        }
+        .font(.system(size: 14, weight: .heavy, design: .rounded))
+        .foregroundStyle(active ? Color.inkOnGold : Color.textFaint)
+        .frame(maxWidth: .infinity)
+        .frame(height: 46)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(
+                    active
+                        ? AnyShapeStyle(
+                            LinearGradient(
+                                colors: [Color.goldBright, Color.gold],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        : AnyShapeStyle(Color.surface2.opacity(0.6))
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(active ? Color.clear : Color.stroke, lineWidth: 1)
+        )
     }
 
     private func copyLinks() {

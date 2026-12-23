@@ -29,11 +29,10 @@ except ImportError:  # pragma: no cover
 
 def _vertical_gradient(size: int, top: tuple[int, int, int], bottom: tuple[int, int, int]) -> Image.Image:
     grad = Image.linear_gradient("L").resize((size, size))
-    stops = [0.0, 1.0]
     r = Image.new("L", (size, size))
     g = Image.new("L", (size, size))
     b = Image.new("L", (size, size))
-    for idx, (chan, a, c) in enumerate(((r, top[0], bottom[0]), (g, top[1], bottom[1]), (b, top[2], bottom[2]))):
+    for chan, a, c in ((r, top[0], bottom[0]), (g, top[1], bottom[1]), (b, top[2], bottom[2])):
         lut = [int(a + (c - a) * i / 255.0) for i in range(256)]
         chan.frombytes(grad.point(lut).tobytes())
     return Image.merge("RGB", (r, g, b)).convert("RGBA")
@@ -41,7 +40,6 @@ def _vertical_gradient(size: int, top: tuple[int, int, int], bottom: tuple[int, 
 
 def _radial_gradient(size: int, inner: tuple[int, int, int], outer: tuple[int, int, int]) -> Image.Image:
     """Radial gradient as seen from the centre of a square image."""
-    half = size / 2.0
     small = 768
     img = Image.new("RGB", (small, small))
     px = img.load()
@@ -175,7 +173,6 @@ def render_master(px: int = 1024, rounded: bool = True) -> Image.Image:
 
     # ---- clip / round -----------------------------------------------------
     if rounded:
-        padding = 0.0
         mask = Image.new("L", (S, S), 0)
         ImageDraw.Draw(mask).rounded_rectangle([c(4), c(4), c(1020), c(1020)], radius=c(228), fill=255)
     else:
@@ -183,6 +180,45 @@ def render_master(px: int = 1024, rounded: bool = True) -> Image.Image:
     result = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     result.paste(Image.alpha_composite(bg, layer), (0, 0), mask)
     return result.resize((px, px), Image.LANCZOS)
+
+
+def _save_indicator(out_dir: Path, name: str, size: tuple[int, int], painter) -> None:
+    """Draw a tiny UI glyph (chevron / check / sort arrow) with 4x supersampling."""
+    scale = 4
+    big = (size[0] * scale, size[1] * scale)
+    img = Image.new("RGBA", big, (0, 0, 0, 0))
+    painter(ImageDraw.Draw(img), scale)
+    img.resize(size, Image.LANCZOS).save(out_dir / name)
+
+
+def _stroke_points(draw: ImageDraw.ImageDraw, points: list[tuple[float, float]], color, width: float, scale: int) -> None:
+    """Polyline with round caps and round joins (Pillow's line has no round caps)."""
+    pts = [(x * scale, y * scale) for x, y in points]
+    w = max(1, int(round(width * scale)))
+    draw.line(pts, fill=color, width=w, joint="curve")
+    r = w / 2.0
+    for x, y in (pts[0], pts[-1]):
+        draw.ellipse([x - r, y - r, x + r, y + r], fill=color)
+
+
+def make_ui_indicators(out_dir: Path) -> None:
+    """Small PNGs referenced from the Qt stylesheet (arrows, checkmarks, sort triangles)."""
+    muted = (138, 150, 172, 255)      # #8A96AC
+    accent = (245, 185, 66, 255)      # #F5B942
+    on_gold = (26, 19, 5, 255)        # #1A1305
+
+    _save_indicator(out_dir, "chevron_down.png", (12, 8), lambda d, s: _stroke_points(d, [(2.2, 2.2), (6, 6), (9.8, 2.2)], muted, 1.7, s))
+    _save_indicator(out_dir, "chevron_up.png", (12, 8), lambda d, s: _stroke_points(d, [(2.2, 5.8), (6, 2), (9.8, 5.8)], muted, 1.7, s))
+    _save_indicator(out_dir, "check.png", (14, 14), lambda d, s: _stroke_points(d, [(3.2, 7.4), (5.9, 10.1), (10.9, 4.3)], on_gold, 2.2, s))
+
+    def sort_up(d, s):
+        d.polygon([(0.6 * s, 5.2 * s), (5.0 * s, 0.6 * s), (9.4 * s, 5.2 * s)], fill=accent)
+
+    def sort_down(d, s):
+        d.polygon([(0.6 * s, 0.8 * s), (5.0 * s, 5.4 * s), (9.4 * s, 0.8 * s)], fill=accent)
+
+    _save_indicator(out_dir, "sort_up.png", (10, 6), sort_up)
+    _save_indicator(out_dir, "sort_down.png", (10, 6), sort_down)
 
 
 def main() -> int:
@@ -194,6 +230,7 @@ def main() -> int:
     root = Path(args.repo_root).resolve()
     desktop_assets = root / "desktop" / "assets"
     desktop_assets.mkdir(parents=True, exist_ok=True)
+    make_ui_indicators(desktop_assets)
 
     rounded = render_master(1024, rounded=True)
     opaque = render_master(1024, rounded=False)

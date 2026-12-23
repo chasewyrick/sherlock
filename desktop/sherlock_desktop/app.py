@@ -110,7 +110,17 @@ def main(argv: list[str] | None = None) -> int:
     window = MainWindow(site_data)
     window.show()
     window.username_edit.setFocus()
-    return app.exec()
+    code = app.exec()
+    # In-flight HTTP worker threads from a cancelled hunt (or a worker that was still
+    # blocked in a request when the window closed) would otherwise delay interpreter
+    # shutdown until their per-request timeout expires. All state is already persisted,
+    # so leave the process as soon as the GUI loop has finished.
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    os._exit(code)
 
 
 if __name__ == "__main__":

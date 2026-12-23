@@ -62,7 +62,7 @@ enum SherlockEngine {
             var inFlight = 0
 
             while nextIndex < sites.count || inFlight > 0 {
-                if await isCancelled() { break }
+                if Task.isCancelled || await isCancelled() { break }
                 while inFlight < limit && nextIndex < sites.count {
                     let site = sites[nextIndex]
                     nextIndex += 1
@@ -74,6 +74,9 @@ enum SherlockEngine {
                 guard inFlight > 0 else { break }
                 let finished = await group.next()
                 inFlight -= 1
+                // Cancelling the parent task makes the in-flight URLSession calls fail fast,
+                // which wakes `group.next()`; drop whatever just returned and stop here.
+                if Task.isCancelled || await isCancelled() { break }
                 if let result = finished ?? nil {
                     collected.append(result)
                     await onResult(result)
@@ -182,7 +185,7 @@ enum SherlockEngine {
             if method == "HEAD" || data.isEmpty {
                 body = ""
             } else {
-                body = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+                body = decodeBody(data)
             }
             let status = classify(site: site, statusCode: http.statusCode, body: body)
             return SiteResult(
@@ -217,6 +220,16 @@ enum SherlockEngine {
                 queryTime: elapsed, context: context, httpStatus: nil
             )
         }
+    }
+
+    /// Decodes a response body. Like `requests`' apparent encoding, this falls back to legacy
+    /// single-byte encodings when a page is not valid UTF-8 (several sites use windows-1252
+    /// or Latin-1 for their "user not found" message that `message` detection matches on).
+    static func decodeBody(_ data: Data) -> String {
+        if let text = String(data: data, encoding: .utf8) { return text }
+        if let text = String(data: data, encoding: .windowsCP1252) { return text }
+        if let text = String(data: data, encoding: .isoLatin1) { return text }
+        return String(decoding: data, as: UTF8.self)
     }
 
     private static func send(_ request: URLRequest, allowRedirects: Bool, session: URLSession) async throws -> (Data, URLResponse) {

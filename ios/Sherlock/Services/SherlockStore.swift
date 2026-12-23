@@ -249,6 +249,9 @@ final class SherlockStore: ObservableObject {
     func cancelHunt() {
         guard phase == .hunting else { return }
         cancelRequested = true
+        // Cancel the Swift task as well: that cancels the in-flight URLSession requests so
+        // the engine wakes up immediately instead of waiting for a slow site to answer.
+        huntTask?.cancel()
     }
 
     /// Leaves the results screen and returns to the search form (username is kept for editing).

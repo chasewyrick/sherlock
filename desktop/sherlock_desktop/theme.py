@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from PySide6.QtGui import QColor, QFont, QFontDatabase
 
+from . import resources
+
 # ---- palette ---------------------------------------------------------------
 BG = "#0B0F17"
 BG_DEEP = "#080B11"
@@ -62,7 +64,17 @@ def qcolor(hex_str: str, alpha: int | None = None) -> QColor:
     return c
 
 
+def _icon_url(name: str) -> str:
+    """Absolute, forward-slash path for use inside a QSS ``url(...)``."""
+    return resources.asset(name).as_posix()
+
+
 def stylesheet() -> str:
+    chevron_down = _icon_url("chevron_down.png")
+    chevron_up = _icon_url("chevron_up.png")
+    check = _icon_url("check.png")
+    sort_up = _icon_url("sort_up.png")
+    sort_down = _icon_url("sort_down.png")
     return f"""
 * {{
     font-family: "{FONT_FAMILY}";
@@ -201,16 +213,14 @@ QLineEdit#search {{
     padding: 5px 12px;
     font-size: 9pt;
 }}
-QComboBox {{ padding-right: 26px; font-weight: 600; color: {TEXT_SOFT}; }}
-QComboBox::drop-down {{ border: none; width: 24px; }}
-QComboBox::down-arrow {{
-    image: none;
-    border-left: 4px solid transparent;
-    border-right: 4px solid transparent;
-    border-top: 5px solid {MUTED};
-    width: 0px; height: 0px;
-    margin-right: 8px;
+QComboBox {{ padding-right: 28px; font-weight: 600; color: {TEXT_SOFT}; }}
+QComboBox::drop-down {{
+    border: none;
+    width: 28px;
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
 }}
+QComboBox::down-arrow {{ image: url({chevron_down}); width: 12px; height: 8px; }}
 QComboBox QAbstractItemView {{
     background-color: {SURFACE_2};
     border: 1px solid {BORDER_STRONG};
@@ -220,15 +230,29 @@ QComboBox QAbstractItemView {{
     selection-color: {TEXT};
     outline: none;
 }}
-QSpinBox::up-button, QSpinBox::down-button {{ width: 16px; border: none; background: transparent; }}
-QSpinBox::up-arrow {{
-    border-left: 4px solid transparent; border-right: 4px solid transparent;
-    border-bottom: 5px solid {MUTED}; width: 0px; height: 0px;
+QComboBox QAbstractItemView::item {{
+    min-height: 28px;
+    padding: 2px 10px;
+    border-radius: 5px;
+    color: {TEXT_SOFT};
 }}
-QSpinBox::down-arrow {{
-    border-left: 4px solid transparent; border-right: 4px solid transparent;
-    border-top: 5px solid {MUTED}; width: 0px; height: 0px;
+QComboBox QAbstractItemView::item:selected {{
+    background-color: {SURFACE_3};
+    color: {TEXT};
 }}
+QSpinBox {{ padding-right: 26px; }}
+QSpinBox::up-button, QSpinBox::down-button {{
+    subcontrol-origin: border;
+    width: 22px;
+    height: 15px;
+    border: none;
+    background: transparent;
+}}
+QSpinBox::up-button {{ subcontrol-position: top right; margin: 3px 4px 0px 0px; }}
+QSpinBox::down-button {{ subcontrol-position: bottom right; margin: 0px 4px 3px 0px; }}
+QSpinBox::up-button:hover, QSpinBox::down-button:hover {{ background-color: {SURFACE_3}; border-radius: 4px; }}
+QSpinBox::up-arrow {{ image: url({chevron_up}); width: 9px; height: 6px; }}
+QSpinBox::down-arrow {{ image: url({chevron_down}); width: 9px; height: 6px; }}
 QCheckBox {{ color: {MUTED}; spacing: 8px; font-size: 9.5pt; }}
 QCheckBox:hover {{ color: {TEXT_SOFT}; }}
 QCheckBox::indicator {{
@@ -238,7 +262,7 @@ QCheckBox::indicator {{
     background-color: {BG_DEEP};
 }}
 QCheckBox::indicator:hover {{ border-color: {ACCENT}; }}
-QCheckBox::indicator:checked {{ background-color: {ACCENT}; border-color: {ACCENT}; image: none; }}
+QCheckBox::indicator:checked {{ background-color: {ACCENT}; border-color: {ACCENT}; image: url({check}); }}
 
 /* ---- cards ----------------------------------------------------------- */
 QFrame#card {{
@@ -289,6 +313,8 @@ QHeaderView::section {{
     text-align: left;
 }}
 QHeaderView::section:hover {{ color: {MUTED}; }}
+QHeaderView::up-arrow {{ image: url({sort_up}); width: 9px; height: 6px; }}
+QHeaderView::down-arrow {{ image: url({sort_down}); width: 9px; height: 6px; }}
 QTableCornerButton::section {{ background-color: transparent; border: none; }}
 QAbstractScrollArea::corner {{ background: transparent; }}
 
@@ -338,7 +364,7 @@ QListWidget::item:selected {{ background-color: rgba(245, 185, 66, 0.12); color:
 QListWidget::indicator {{
     width: 15px; height: 15px; border: 1px solid {BORDER_STRONG}; border-radius: 4px; background: {BG_DEEP};
 }}
-QListWidget::indicator:checked {{ background-color: {ACCENT}; border-color: {ACCENT}; }}
+QListWidget::indicator:checked {{ background-color: {ACCENT}; border-color: {ACCENT}; image: url({check}); }}
 QMessageBox {{ background-color: {SURFACE}; }}
 QMessageBox QLabel {{ color: {TEXT}; }}
 """

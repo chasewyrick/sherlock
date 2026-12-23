@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject private var store: SherlockStore
     @Environment(\.dismiss) private var dismiss
+    @State private var updateMessage: String?
 
     var body: some View {
         NavigationStack {
@@ -33,7 +34,13 @@ struct SettingsView: View {
                     infoRow("Source", value: store.sourceNote)
                     infoRow("Active for next hunt", value: "\(store.activeSiteCount)")
                     Button {
-                        Task { await store.updateSites() }
+                        updateMessage = nil
+                        Task {
+                            await store.updateSites()
+                            if store.errorMessage == nil {
+                                updateMessage = "Site list updated — \(store.allSites.count) sites"
+                            }
+                        }
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "arrow.triangle.2.circlepath")
@@ -47,6 +54,12 @@ struct SettingsView: View {
                         .foregroundStyle(Color.gold)
                     }
                     .disabled(store.isUpdatingSites || store.phase == .hunting)
+
+                    if let updateMessage {
+                        Label(updateMessage, systemImage: "checkmark.circle.fill")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Color.mint)
+                    }
 
                     Button {
                         store.resetSitesToBundled()
@@ -108,6 +121,22 @@ struct SettingsView: View {
             }
         }
         .preferredColorScheme(.dark)
+        // Errors raised while this sheet is up (e.g. a failed site-list update) must be
+        // presented from inside the sheet — the alert on ContentView is covered by it.
+        .alert("Sherlock", isPresented: errorBinding) {
+            Button("OK", role: .cancel) { store.replaceError(nil) }
+        } message: {
+            Text(store.errorMessage ?? "")
+        }
+    }
+
+    private var errorBinding: Binding<Bool> {
+        Binding(
+            get: { store.errorMessage != nil },
+            set: { isPresented in
+                if !isPresented { store.replaceError(nil) }
+            }
+        )
     }
 
     private func infoRow(_ title: String, value: String) -> some View {
