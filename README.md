@@ -7,13 +7,12 @@ Hunt down accounts by username across hundreds of social networks — now as a *
 | | Windows PC | iOS |
 |---|---|---|
 | App | **Sherlock Desktop** (Python + PySide6, packaged with PyInstaller) | **Sherlock** for iPhone (SwiftUI, iOS 17+) |
-| Get it | [`dist/Sherlock-Windows-x64.zip`](dist/) — unzip anywhere, run `Sherlock.exe` | [`dist/Sherlock-unsigned.ipa`](dist/) — sideload with AltStore, Sideloadly, TrollStore, etc. |
+| Get it | Unzip `dist/Sherlock-Windows-x64.zip` and run `Sherlock.exe` (also attached to [Releases](../../releases)) | Sideload `dist/Sherlock-unsigned.ipa` with AltStore, Sideloadly, TrollStore, etc. (also attached to [Releases](../../releases)) |
 | Runs where | Fully local on your PC | Fully on-device on your iPhone — no server, no account |
 | CI build | [`.github/workflows/build-windows.yml`](.github/workflows/build-windows.yml) | [`.github/workflows/build-ios.yml`](.github/workflows/build-ios.yml) |
 
-> Prebuilt artifacts are attached to [Releases](../../releases) and uploaded as workflow artifacts (`Sherlock-Windows-x64`, `Sherlock-unsigned-ipa`).
-> The IPA is **unsigned** (no Apple Developer account required to build it); sign it with your own Apple ID / certificate through your sideloading tool.
-> `dist/` is generated build output and is not committed to git.
+> `dist/` is generated build output and is not committed to git: the two files are attached to the latest **Release** and uploaded as workflow artifacts (`Sherlock-Windows-x64`, `Sherlock-unsigned-ipa`).
+> The IPA is **unsigned** (no Apple Developer account is required to build it); sign it with your own Apple ID / certificate through your sideloading tool.
 
 ## What both apps do
 

@@ -15,7 +15,10 @@ concurrency:
 jobs:
   build:
     name: Build unsigned Sherlock.ipa
-    runs-on: macos-latest
+    # Intel macOS 15 image (Xcode 16). GitHub's arm64 "macos-latest" pool can sit
+    # queued for a long time under capacity pressure; switch to macos-15 / macos-latest
+    # here if you prefer arm64 runners.
+    runs-on: macos-15-intel
     timeout-minutes: 25
     steps:
       - name: Checkout
