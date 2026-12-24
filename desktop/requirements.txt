@@ -5,6 +5,8 @@ requests>=2.31
 requests-futures>=1.0.0
 colorama>=0.4.6
 tomli>=2.0.1
+beautifulsoup4>=4.12
+lxml>=5.0
 
 # Build-time only: regenerates desktop/assets/* and the iOS AppIcon/BrandMark.
 # (Not bundled into the frozen executable: PIL is excluded in sherlock.spec.)
