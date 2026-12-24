@@ -54,7 +54,8 @@ enum AppHTTP {
                     timeout: TimeInterval = 20, session: URLSession? = nil) async throws -> (Int, Data) {
         var comps = URLComponents(string: urlString)
         if !query.isEmpty {
-            comps?.queryItems = (comps?.queryItems ?? []) + query
+            let existingItems = comps?.queryItems ?? []
+            comps?.queryItems = existingItems + query
         }
         guard let url = comps?.url else { throw URLError(.badURL) }
         var request = URLRequest(url: url)
