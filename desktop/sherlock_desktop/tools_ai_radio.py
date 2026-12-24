@@ -741,7 +741,9 @@ class LegalPage(ToolPage):
                 "so its answer is grounded in real local records.")
 
     def _research_context(self) -> str:
-        return "\n\n".join(f"[{lbl}]\n{txt}" for lbl, txt in self._research)
+        budget = 5000 if len(self._research) <= 1 else 2500
+        joined = "\n\n".join(f"[{lbl}]\n{txt[:budget]}" for lbl, txt in self._research)
+        return joined[:5200]
 
     def _update_research_label(self) -> None:
         if self._research:
@@ -766,8 +768,8 @@ class LegalPage(ToolPage):
             return
         label_clean = re.sub(r"\s+", " ", str(label_text or "Live research")).strip()[:160]
         ctx = str(context).strip()
-        if len(ctx) > 9000:
-            ctx = ctx[:8999].rstrip() + "…"
+        if len(ctx) > 6000:
+            ctx = ctx[:5999].rstrip() + "…"
         self._research = [(l, c) for l, c in self._research if l != label_clean]
         self._research.append((label_clean, ctx))
         self._research = self._research[-4:]

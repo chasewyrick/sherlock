@@ -573,6 +573,86 @@ def run_selftest() -> int:
             if "StatusClaimed" not in html_text or "tester1" not in html_text:
                 failures.append("HTML report missing content")
 
+    # 4. offline parser / validation checks for the newer tool modules (no network) -------------
+    try:
+        from . import burnpermits as bp_mod, courts as courts_mod, deeds as deeds_mod, imei_lookup as imei_mod, lawupdates as lu_mod, scanner as scanner_mod
+
+        if imei_mod.luhn_check_digit("35391511000000") != "9" or not imei_mod.imei_luhn_valid("353915110000009"):
+            failures.append("IMEI Luhn validation failed")
+        if imei_mod.luhn_check_digit("49015420323751") != "8":
+            failures.append("IMEI Luhn known sample failed")
+        inv_rows = imei_mod.lookup_imei("abc")
+        if not inv_rows or inv_rows[0].label != "Invalid":
+            failures.append("IMEI invalid input not rejected")
+        db = imei_mod.parse_tac_csv('Brand,TAC,SPECS\nSAMSUNG,35391511,"SAMSUNG GALAXY S9, SM-G965F"\nXIAOMI,86063108,XIAOMI REDMI 15C\n')
+        if db.get("35391511", ("", ""))[0] != "SAMSUNG" or "GALAXY S9" not in db["35391511"][1] or db.get("86063108", ("", ""))[0] != "XIAOMI":
+            failures.append(f"TAC CSV parser failed: {db}")
+
+        cl_html = '<article><h3 class="bottom serif"><a class="visitable" href="/opinion/123/foo/?q=x">Foo v. Bar (N.Y. 2024)</a></h3><div class="bottom"><span class="meta-data-header">Date Filed:</span><time class="meta-data-value" datetime="2024-10-02">October 2nd, 2024</time><span class="meta-data-header">Status:</span><span class="meta-data-value">Published</span><span class="meta-data-header">Citations: </span><span class="meta-data-value">336 A.3d 890</span><span class="meta-data-header">Docket Number:</span><span class="meta-data-value select-all">2022-0407</span></div><p>Some snippet text.</p></article>'
+        court_hits = courts_mod.parse_courtlistener(cl_html)
+        if len(court_hits) != 1 or court_hits[0].docket != "2022-0407" or "A.3d 890" not in court_hits[0].citation or court_hits[0].url != "https://www.courtlistener.com/opinion/123/foo/":
+            failures.append(f"CourtListener parser failed: {court_hits}")
+        nc_html = '<h4 class="col-12">25-123 : State v. Example</h4><a href="https://appellate.nccourts.org/dockets.php?court=2&docket=2-2025-0123-001">Docket Sheet</a><a href="https://appellate.nccourts.org/orders.php?court=2&docket=25-123">Orders</a><span>3 results</span><h4 class="col-12">25-999 : Restricted Case - Not Available Online</h4>'
+        nc_total, nc_hits = courts_mod.parse_ncappellate(nc_html)
+        if nc_total != 3 or len(nc_hits) != 2 or nc_hits[0].docket != "25-123" or not nc_hits[0].docket_sheet_url or "Restricted" not in nc_hits[1].status:
+            failures.append(f"NC appellate parser failed: total={nc_total} hits={nc_hits}")
+        if not courts_mod.looks_like_docket("23-456") or not courts_mod.looks_like_docket("5:24-cv-00123") or courts_mod.looks_like_docket("John Smith"):
+            failures.append("docket detection heuristic failed")
+
+        deed_html = ('<table id="ctl00_cphMain_tcMain_tpInstruments_ucInstrumentsGridV2_cpgvInstruments">'
+                     '<tr class="cottPagedGridViewRowStyle"><td>1</td><td>01/23/2024</td><td>CRP</td><td>P/A</td>'
+                     '<td><div><table><tr><td><b>SMITH, JOHN</b></td></tr></table></div></td>'
+                     '<td><div><table><tr><td>SMITH, DOLLIE L</td></tr><tr><td>SMITH, JAMES H</td></tr></table></div></td>'
+                     '<td><div><table></table></div></td><td></td><td>1436 / 92</td><td></td><td></td><td>1</td></tr>'
+                     '<tr class="cottPagedGridViewAltRowStyle"><td>2</td><td>06/26/2025</td><td>CRP</td><td>DEED</td>'
+                     '<td><div><table><tr><td>SMITH, JOHN M</td></tr></table></div></td><td><div><table><tr><td>YOUNG, SAMUEL</td></tr></table></div></td>'
+                     '<td>Parcel ID: 021</td><td></td><td>1464 / 334</td><td></td><td></td><td>1</td></tr></table>Your search returned 2 results')
+        parsed = deeds_mod.parse_cott_results(deed_html)
+        if parsed["total"] != 2 or len(parsed["rows"]) != 2 or parsed["rows"][0]["kind"] != "P/A" or parsed["rows"][0]["book_page"] != "1436 / 92" \
+                or parsed["rows"][0]["grantors"] != ["SMITH, JOHN"] or parsed["rows"][0]["grantees"] != ["SMITH, DOLLIE L", "SMITH, JAMES H"]:
+            failures.append(f"Cott results parser failed: {parsed}")
+        if not deeds_mod.is_advance_doc(parsed["rows"][0]) or deeds_mod.is_advance_doc(parsed["rows"][1]):
+            failures.append("advance-directive flagging failed")
+        if deeds_mod._parse_name("Smith, John") != ("Smith", "John") or deeds_mod._parse_name("John Smith") != ("Smith", "John") or deeds_mod._parse_name("Smith") != ("Smith", ""):
+            failures.append("deeds name parser failed")
+
+        if bp_mod.date_to_portal(bp_mod.datetime(2027, 1, 1).date()) != "1/1/2027":
+            failures.append("burn permit date formatting failed")
+        base_fields = {"county": "Rowan", "first_name": "Test", "last_name": "Person", "community": "Salisbury", "miles": "1.5", "landmark": "Main St", "datestart": "12/25/2026", "dateend": "12/27/2026", "acres": "0.25", "comments": "", "street": "1 Main St", "town": "Salisbury", "zipcode": "28144", "email": "test@example.com", "phone": "704-555-0100", "leaves": True}
+        data, errs = bp_mod.prepare_permit(base_fields, allowed_dates=["12/24/2026", "12/25/2026", "12/26/2026", "12/27/2026"], today=bp_mod.datetime(2026, 12, 24).date())
+        if errs or data.get("phone") != "7045550100" or data.get("leaves") != "leaves":
+            failures.append(f"burn permit prepare failed: {errs} {data}")
+        bad = dict(base_fields)
+        bad.update({"email": "nope", "acres": "0", "dateend": "12/20/2026"})
+        bad.pop("leaves", None)
+        _, bad_errs = bp_mod.prepare_permit(bad, today=bp_mod.datetime(2026, 12, 24).date())
+        if len(bad_errs) < 3:
+            failures.append(f"burn permit validation missed bad fields: {bad_errs}")
+
+        rss = '<rss><channel><item><title>NC House passes new gun law - Example News</title><link>https://example.com/a</link><pubDate>Wed, 23 Dec 2026 08:00:00 GMT</pubDate><source>Example News</source><description>State lawmakers passed a gun bill.</description></item></channel></rss>'
+        items = lu_mod.parse_rss(rss)
+        if len(items) != 1 or items[0]["title"] != "NC House passes new gun law" or items[0]["date"] != "2026-12-23" or items[0]["source"] != "Example News":
+            failures.append(f"RSS parser failed: {items}")
+        fr = lu_mod.parse_federal_register({"results": [{"title": "Firearms rule", "html_url": "https://www.federalregister.gov/x", "publication_date": "2026-12-20", "type": "Rule", "abstract": "A rule.", "agencies": [{"name": "ATF"}]}]})
+        if len(fr) != 1 or "Federal Register" not in fr[0]["source"] or fr[0]["kind"] != "Rule":
+            failures.append(f"Federal Register parser failed: {fr}")
+        if not lu_mod._relevant_news("guns", {"title": "NC House passes gun bill", "summary": ""}) or lu_mod._relevant_news("guns", {"title": "Deputies seize firearms in drug trafficking arrest", "summary": ""}):
+            failures.append("law updates relevance filter failed")
+
+        if scanner_mod.classify_category("Flagler County Fire & EMS", "fire, ems") != "Fire & EMS" or scanner_mod.classify_category("Travis County Law Enforcement", "police") != "Police":
+            failures.append("scanner category classification failed")
+        if not scanner_mod.looks_public_safety("TrunkRelay Fire & EMS", "fire, ems, p25") or scanner_mod.looks_public_safety("Fire Vibes Radio", "music, dance"):
+            failures.append("scanner public-safety filter failed")
+        st, err = scanner_mod.add_custom_station("Selftest Feed", "https://example.com/selftest-stream.mp3", "Police", "Raleigh, NC")
+        if err or st is None or not scanner_mod.is_favorite("https://example.com/selftest-stream.mp3"):
+            failures.append(f"scanner custom station/favorite failed: {err}")
+        else:
+            scanner_mod.remove_custom_station(st["url"])
+            if scanner_mod.load_favorites() or scanner_mod.load_custom_stations():
+                failures.append("scanner favorite cleanup failed")
+    except Exception as exc:
+        failures.append(f"new module selftest exception: {type(exc).__name__}: {exc}")
+
     if failures:
         print("selftest FAILED:")
         for item in failures:
@@ -582,7 +662,7 @@ def run_selftest() -> int:
     print(
         f"selftest ok: {len(bundled)} sites bundled ({nsfw_count} NSFW), popular preset {len(popular)} sites, "
         f"{len(expected)}/{len(expected)} probes matched ({claimed} claimed), "
-        f"lookups ok (email 13, phone 5, address 7, IP 6), related people + preview ok, exports ok"
+        f"lookups ok (email 13, phone 5, address 7, IP 6), related people + preview ok, courts/deeds/burn/law-updates/IMEI/scanner parsers ok, exports ok"
     )
     return 0
 

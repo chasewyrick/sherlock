@@ -400,18 +400,20 @@ final class RadioController: ObservableObject {
         item.publisher(for: \.status)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] status in
-                guard let self else { return }
-                switch status {
-                case .readyToPlay:
-                    self.isLive = true
-                    self.statusText = "LIVE — now playing \(st.name) (\(st.source))"
-                case .failed:
-                    let msg = item.error?.localizedDescription ?? "stream unavailable"
-                    self.statusText = "Couldn't play \(st.name): \(msg). The stream may be offline or full — try another station."
-                    self.isLive = false
-                    self.playingKey = nil
-                default:
-                    break
+                Task { @MainActor in
+                    guard let self else { return }
+                    switch status {
+                    case .readyToPlay:
+                        self.isLive = true
+                        self.statusText = "LIVE — now playing \(st.name) (\(st.source))"
+                    case .failed:
+                        let msg = item.error?.localizedDescription ?? "stream unavailable"
+                        self.statusText = "Couldn't play \(st.name): \(msg). The stream may be offline or full — try another station."
+                        self.isLive = false
+                        self.playingKey = nil
+                    default:
+                        break
+                    }
                 }
             }
             .store(in: &cancellables)

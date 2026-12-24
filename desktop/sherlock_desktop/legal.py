@@ -365,7 +365,8 @@ def _openai_compatible(messages: list[dict], base: str, api_key: str, model: str
 
 def _ollama_chat(messages: list[dict], model: str, timeout: float, proxy: Optional[str],
                  on_delta, is_cancelled) -> str:
-    body = {"model": model, "messages": messages, "stream": True, "options": {"temperature": 0.3}}
+    body = {"model": model, "messages": messages, "stream": True,
+            "options": {"temperature": 0.3, "num_predict": 520, "num_ctx": 6144}}
     with requests.post(f"{ENDPOINTS['ollama']}/api/chat", json=body,
                        headers={"User-Agent": USER_AGENT, "Content-Type": "application/json"},
                        timeout=(2, timeout), stream=True, proxies=_proxies(proxy)) as r:
@@ -403,7 +404,7 @@ def build_legal_messages(question: str, context: str = "", history: Optional[lis
         system += ("\n\nLive research retrieved by the app from official and local public sources (for example eCFR / Federal Register law search, "
                    "Register of Deeds recorded-document indexes, NC appellate dockets, CourtListener case law, NC offender/criminal records, property/tax "
                    "records or a live law-update feed). Use it when relevant, cite the record dates, docket/book-page numbers and sources it shows, say plainly "
-                   "when the records do not show something, and NEVER invent records or facts that are not in it. Research data:\n" + context.strip()[:14000])
+                   "when the records do not show something, and NEVER invent records or facts that are not in it. Research data:\n" + context.strip()[:5200])
     msgs: list[dict] = [{"role": "system", "content": system}]
     for item in (history or [])[-8:]:
         role = item.get("role")
@@ -442,7 +443,9 @@ def ask_ai(messages: list[dict], timeout: float = 120, proxy: Optional[str] = No
         model = _pick_ollama_model(cfg, models)
         if not model:
             raise RuntimeError("no local Ollama model is installed")
-        return _ollama_chat(messages, model, t, proxy, on_delta, cancelled)
+        # In Auto mode give local Ollama a bounded window so slow CPU models fall back to the cloud quickly.
+        local_timeout = t if mode == "local" else min(t, 50.0)
+        return _ollama_chat(messages, model, local_timeout, proxy, on_delta, cancelled)
 
     def try_pollinations() -> str:
         return _openai_compatible(messages, ENDPOINTS["pollinations"], "", "openai", t, proxy, on_delta, cancelled)

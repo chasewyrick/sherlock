@@ -321,7 +321,7 @@ enum AIService {
         var system = systemPrompt
         let ctx = context.trimmingCharacters(in: .whitespacesAndNewlines)
         if !ctx.isEmpty {
-            system += "\n\nLive research retrieved by the app from official and local public sources (for example eCFR / Federal Register law search, Register of Deeds recorded-document indexes, NC appellate dockets, CourtListener case law, NC offender/criminal records, property/tax records, burn-permit or law-update information). Use it when relevant, cite the record dates, docket/book-page numbers and sources it shows, say plainly when the records do not show something, and NEVER invent records or facts that are not in it. Research data:\n" + String(ctx.prefix(12000))
+            system += "\n\nLive research retrieved by the app from official and local public sources (for example eCFR / Federal Register law search, Register of Deeds recorded-document indexes, NC appellate dockets, CourtListener case law, NC offender/criminal records, property/tax records, burn-permit or law-update information). Use it when relevant, cite the record dates, docket/book-page numbers and sources it shows, say plainly when the records do not show something, and NEVER invent records or facts that are not in it. Research data:\n" + String(ctx.prefix(5200))
         }
         var messages: [[String: String]] = [["role": "system", "content": system]]
         for item in history.suffix(8) where !item.content.isEmpty && (item.role == "user" || item.role == "assistant") {
@@ -352,7 +352,7 @@ enum AIService {
         request.timeoutInterval = 95
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(AppHTTP.userAgent, forHTTPHeaderField: "User-Agent")
-        let body: [String: Any] = ["model": model, "messages": messages, "temperature": 0.3]
+        let body: [String: Any] = ["model": model, "messages": messages, "temperature": 0.3, "max_tokens": 700]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
