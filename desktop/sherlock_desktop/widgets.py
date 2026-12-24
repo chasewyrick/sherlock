@@ -59,16 +59,18 @@ class ResultModel(QAbstractTableModel):
             if col == 0:
                 return row.site
             if col == 1:
-                return theme.STATUS.get(row.status, theme.STATUS["unknown"])[0]
+                return row.label or theme.STATUS.get(row.status, theme.STATUS["unknown"])[0]
             if col == 2:
                 return exports.format_time(row.query_time)
             return row.url
         if role == Qt.ItemDataRole.ToolTipRole:
             if col == 0:
+                if row.context:
+                    return str(row.context)
                 return row.url or row.url_main or row.site
             if col == 1 and row.context:
                 text = str(row.context)
-                return text if len(text) < 400 else text[:397] + "…"
+                return text if len(text) < 500 else text[:497] + "…"
             if col == 3 and row.url:
                 return f"Open {row.url} in your browser"
         return None
@@ -125,8 +127,8 @@ class ResultProxy(QSortFilterProxyModel):
         col = left.column()
         if col == 0:  # site name
             return (a.site.lower(), a.status) < (b.site.lower(), b.status)
-        if col == 1:  # status: claimed first, then issues, then available
-            rank = {"claimed": 0, "unknown": 1, "waf": 2, "illegal": 3, "available": 4}
+        if col == 1:  # status: claimed first, then info, then issues/warnings, then available
+            rank = {"claimed": 0, "info": 1, "unknown": 2, "waf": 3, "illegal": 4, "available": 5}
             return ((rank.get(a.status, 9), a.site.lower()) < (rank.get(b.status, 9), b.site.lower()))
         if col == 2:  # response time (missing values last)
             ta = a.query_time if isinstance(a.query_time, (int, float)) else float("inf")
@@ -211,7 +213,7 @@ class ResultTableView(QTableView):
 
     def _is_link(self, index) -> bool:
         row = self._row_for(index)
-        return bool(row and index.column() == 3 and row.url and row.status in ("claimed", "available"))
+        return bool(row and index.column() == 3 and row.url and row.status != "illegal")
 
     def mouseMoveEvent(self, event):  # noqa: N802
         index = self.indexAt(event.position().toPoint())
@@ -234,7 +236,7 @@ class ResultTableView(QTableView):
 
     def _on_double_clicked(self, index):
         row = self._row_for(index)
-        if row is not None and row.status == "claimed" and row.url:
+        if row is not None and row.url and row.status != "illegal":
             self.rowActivated.emit(row)
 
 
@@ -304,6 +306,8 @@ class ResultDelegate(QStyledItemDelegate):
 
         elif col == 1:
             label, fg, bg_hex, dot = theme.STATUS.get(row.status, theme.STATUS["unknown"])
+            if row.label:
+                label = row.label
             fm = QFontMetrics(self.f_pill)
             tw = fm.horizontalAdvance(label)
             pill_w = tw + 34
@@ -330,11 +334,16 @@ class ResultDelegate(QStyledItemDelegate):
             painter.drawText(QRectF(left, rect.top(), width, rect.height()), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
 
         elif col == 3:
-            clickable = bool(row.url) and row.status in ("claimed", "available")
+            clickable = bool(row.url) and row.status in ("claimed", "available", "info")
             if clickable:
                 hovered_cell = bool(option.state & QStyle.StateFlag.State_MouseOver)
                 painter.setFont(self.f_link)
-                color = QColor(theme.ACCENT_HOVER if (hovered_cell and row.status == "claimed") else (theme.ACCENT if row.status == "claimed" else theme.TEXT_SOFT))
+                if row.status == "claimed":
+                    color = QColor(theme.ACCENT_HOVER if hovered_cell else theme.ACCENT)
+                elif row.status == "info":
+                    color = QColor("#93C5FD" if hovered_cell else "#60A5FA")
+                else:
+                    color = QColor(theme.TEXT if hovered_cell else theme.TEXT_SOFT)
                 painter.setPen(color)
                 text = "Open ↗"
                 fm = QFontMetrics(self.f_link)

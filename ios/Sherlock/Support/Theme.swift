@@ -44,6 +44,7 @@ extension QueryStatus {
         case .unknown: return .amber
         case .waf: return .ember
         case .illegal: return .lilac
+        case .info: return Color(hex: 0x60A5FA)
         }
     }
 
@@ -54,6 +55,7 @@ extension QueryStatus {
         case .unknown: return Color(hex: 0x3A2E12)
         case .waf: return Color(hex: 0x3B2513)
         case .illegal: return Color(hex: 0x2A2247)
+        case .info: return Color(hex: 0x12243D)
         }
     }
 }

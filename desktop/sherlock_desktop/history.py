@@ -19,8 +19,12 @@ def _load_raw() -> list[dict]:
     entries = []
     for item in data:
         if isinstance(item, dict) and isinstance(item.get("username"), str) and item["username"]:
+            kind = str(item.get("type") or "username")
+            if kind not in ("username", "email", "phone", "address", "ip"):
+                kind = "username"
             entries.append({
                 "username": item["username"],
+                "type": kind,
                 "claimed": int(item.get("claimed", 0) or 0),
                 "total": int(item.get("total", 0) or 0),
                 "elapsed": float(item.get("elapsed", 0) or 0),
@@ -34,10 +38,12 @@ def load_history() -> list[dict]:
     return _load_raw()
 
 
-def add_entry(username: str, claimed: int, total: int, elapsed: float, cancelled: bool = False) -> list[dict]:
-    entries = [e for e in _load_raw() if e["username"].lower() != username.lower()]
+def add_entry(username: str, claimed: int, total: int, elapsed: float, cancelled: bool = False,
+              mode: str = "username") -> list[dict]:
+    entries = [e for e in _load_raw() if not (e["username"].lower() == username.lower() and e.get("type", "username") == mode)]
     entries.insert(0, {
         "username": username,
+        "type": mode,
         "claimed": int(claimed),
         "total": int(total),
         "elapsed": round(float(elapsed), 2),

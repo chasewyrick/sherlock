@@ -30,8 +30,9 @@ STATUS = {
     "unknown": ("Unknown", "#F5B942", "#3A2E12", "#F5B942"),
     "waf": ("Blocked", "#FB923C", "#3B2513", "#FB923C"),
     "illegal": ("Invalid", "#B49BF5", "#2A2247", "#B49BF5"),
+    "info": ("Info", "#60A5FA", "#12243D", "#60A5FA"),
 }
-STATUS_ORDER = ["claimed", "unknown", "waf", "illegal", "available"]
+STATUS_ORDER = ["claimed", "info", "unknown", "waf", "illegal", "available"]
 
 FONT_FAMILY = "Segoe UI"
 
@@ -278,6 +279,15 @@ QFrame#stat {{
 QLabel#statValue {{ font-size: 20pt; font-weight: 700; color: {TEXT}; }}
 QLabel#statLabel {{ font-size: 8pt; font-weight: 700; color: {MUTED}; }}
 QFrame#divider {{ background-color: {BORDER}; max-height: 1px; min-height: 1px; border: none; }}
+QFrame#detailsBar {{
+    background-color: #0E1525;
+    border-top: 1px solid {BORDER};
+    border-bottom-left-radius: 13px;
+    border-bottom-right-radius: 13px;
+}}
+QLabel#detailTitle {{ color: {TEXT}; background: transparent; }}
+QLabel#detailText {{ color: {TEXT_SOFT}; background: transparent; }}
+QTableCornerButton::section {{ background-color: transparent; border: none; }}
 
 /* ---- progress -------------------------------------------------------- */
 QProgressBar {{
@@ -367,4 +377,112 @@ QListWidget::indicator {{
 QListWidget::indicator:checked {{ background-color: {ACCENT}; border-color: {ACCENT}; image: url({check}); }}
 QMessageBox {{ background-color: {SURFACE}; }}
 QMessageBox QLabel {{ color: {TEXT}; }}
+
+/* ---- tool pages / navigation ----------------------------------------- */
+QPushButton#nav {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 7px 13px;
+    color: {MUTED};
+    font-size: 9.5pt;
+    font-weight: 700;
+}}
+QPushButton#nav:hover {{ background-color: {SURFACE}; color: {TEXT}; }}
+QPushButton#nav:checked {{ background-color: rgba(245, 185, 66, 0.13); border-color: rgba(245, 185, 66, 0.55); color: {ACCENT}; }}
+QPushButton#aiPill {{
+    background-color: rgba(96, 165, 250, 0.10);
+    border: 1px solid rgba(96, 165, 250, 0.40);
+    border-radius: 17px;
+    padding: 4px 14px 4px 6px;
+    color: #BFDBFE;
+    font-size: 9.5pt;
+    font-weight: 700;
+}}
+QPushButton#aiPill:hover {{ background-color: rgba(96, 165, 250, 0.20); color: #FFFFFF; border-color: #60A5FA; }}
+QLabel#pageTitle {{ font-size: 15pt; font-weight: 800; color: {TEXT}; }}
+QLabel#sectionTitle {{ font-size: 10pt; font-weight: 700; color: {TEXT}; }}
+QLabel#kicker {{ font-size: 8pt; font-weight: 700; color: {MUTED}; }}
+QLabel#statusText {{ color: {TEXT_SOFT}; }}
+QLabel#pulseDot {{ color: #F87171; font-weight: 800; }}
+QFrame#panel {{
+    background-color: {SURFACE};
+    border: 1px solid {BORDER};
+    border-radius: 12px;
+}}
+QFrame#subtle {{
+    background-color: #0C1322;
+    border: 1px solid {BORDER};
+    border-radius: 10px;
+}}
+QFrame#liveBar {{
+    background-color: #0E1525;
+    border: 1px solid {BORDER_STRONG};
+    border-radius: 12px;
+}}
+QTextBrowser, QPlainTextEdit, QTextEdit {{
+    background-color: {BG_DEEP};
+    border: 1px solid {BORDER};
+    border-radius: 9px;
+    padding: 8px;
+    color: {TEXT_SOFT};
+    selection-background-color: {ACCENT};
+    selection-color: {ON_ACCENT};
+}}
+QTabWidget::pane {{ border: 1px solid {BORDER}; border-radius: 12px; background-color: {SURFACE}; top: -1px; }}
+QTabBar::tab {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-bottom: none;
+    padding: 8px 18px;
+    margin-right: 4px;
+    color: {MUTED};
+    font-weight: 700;
+    font-size: 9.5pt;
+    border-top-left-radius: 9px;
+    border-top-right-radius: 9px;
+}}
+QTabBar::tab:hover {{ color: {TEXT}; background-color: {SURFACE}; }}
+QTabBar::tab:selected {{ color: {ACCENT}; background-color: {SURFACE}; border-color: {BORDER}; }}
+QSlider::groove:horizontal {{ height: 4px; background: {BORDER}; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}
+QSlider::handle:horizontal {{ background: {ACCENT}; width: 14px; height: 14px; margin: -6px 0; border-radius: 7px; }}
+QPushButton#chipButton {{
+    background-color: {SURFACE_2};
+    border: 1px solid {BORDER};
+    border-radius: 15px;
+    padding: 5px 12px;
+    color: {TEXT_SOFT};
+    font-size: 9pt;
+    font-weight: 600;
+}}
+QPushButton#chipButton:hover {{ border-color: {ACCENT}; color: {ACCENT}; }}
+QPushButton#playButton {{
+    background-color: {ACCENT};
+    border: 1px solid {ACCENT};
+    border-radius: 10px;
+    color: {ON_ACCENT};
+    font-size: 11pt;
+    font-weight: 800;
+    padding: 9px 22px;
+}}
+QPushButton#playButton:hover {{ background-color: {ACCENT_HOVER}; }}
+QPushButton#playButton:disabled {{ background-color: #3A3018; border-color: #3A3018; color: #8D7640; }}
+QPushButton#favButton {{
+    background-color: {SURFACE_2};
+    border: 1px solid {BORDER_STRONG};
+    border-radius: 9px;
+    padding: 8px 14px;
+    color: {TEXT_SOFT};
+    font-weight: 700;
+}}
+QPushButton#favButton:hover {{ border-color: {ACCENT}; color: {ACCENT}; }}
+QLabel#liveBadge {{ color: #F87171; font-weight: 800; font-size: 9pt; }}
+QLabel#photoBox {{ background-color: {BG_DEEP}; border: 1px solid {BORDER}; border-radius: 10px; color: {FAINT}; }}
+QListWidget#stationList::item {{ padding: 9px 10px; margin: 3px 0; background-color: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 9px; }}
+QListWidget#stationList::item:hover {{ border-color: {BORDER_STRONG}; background-color: {SURFACE_3}; }}
+QListWidget#stationList::item:selected {{ border-color: {ACCENT}; background-color: #1B2638; color: {TEXT}; }}
+QListWidget#hitList::item {{ padding: 8px 9px; margin: 3px 0; background-color: {SURFACE_2}; border: 1px solid {BORDER}; border-radius: 8px; }}
+QListWidget#hitList::item:selected {{ border-color: {ACCENT}; background-color: #1B2638; color: {TEXT}; }}
+QListWidget#plainList::item {{ padding: 6px 8px; }}
 """

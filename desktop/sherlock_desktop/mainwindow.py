@@ -6,8 +6,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication, QIcon, QPixmap
+from PySide6.QtCore import QPoint, QSize, QThread, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import exports, history, resources, theme
+from . import exports, history, lookups, preview, resources, theme
 from .engine import (
     ExclusionsWorker,
     SearchWorker,
@@ -42,6 +42,7 @@ from .engine import (
     popular_subset,
 )
 from .widgets import (
+    ROW_ROLE,
     ResultModel,
     ResultProxy,
     ResultTableView,
@@ -71,17 +72,36 @@ def _opt_label(text: str) -> QLabel:
     return lab
 
 
+class PreviewWorker(QThread):
+    """Fetches a live page preview (+ preview image bytes) off the GUI thread."""
+
+    loaded = Signal(object)
+
+    def __init__(self, url: str, timeout: float = 10, proxy: str | None = None, parent=None):
+        super().__init__(parent)
+        self.url = url
+        self.timeout = timeout
+        self.proxy = proxy
+
+    def run(self) -> None:  # worker thread
+        page = preview.fetch_preview(self.url, timeout=self.timeout, proxy=self.proxy)
+        image = None
+        if page.image_url and not page.error:
+            image = preview.fetch_image(page.image_url, timeout=min(self.timeout, 8), proxy=self.proxy)
+        self.loaded.emit({"preview": page, "image": image})
+
+
 class MainWindow(QMainWindow):
     SCOPE_ALL, SCOPE_POPULAR, SCOPE_CUSTOM = 0, 1, 2
 
     def __init__(self, site_data: dict[str, dict] | None = None):
         super().__init__()
-        self.setWindowTitle("Sherlock — Username Intelligence")
+        self.setWindowTitle("Sherlock — OSINT Lookup, Public Records, Property, IMEI, Laws & Live Scanner")
         icon_path = resources.asset("sherlock.ico")
         if icon_path.exists():
             self.setWindowIcon(QIcon(str(icon_path)))
-        self.setMinimumSize(1040, 740)
-        self.resize(1260, 880)
+        self.setMinimumSize(1120, 760)
+        self.resize(1300, 900)
 
         self.site_data: dict[str, dict] = site_data if site_data is not None else load_site_data()
         self.exclusions: set[str] = set()
@@ -91,6 +111,7 @@ class MainWindow(QMainWindow):
         self.update_worker: UpdateSitesWorker | None = None
         self.excl_worker: ExclusionsWorker | None = None
         self.current_username = ""
+        self.current_mode = "username"
         self.current_rows: list[SiteRow] = []
         self.scope_count = 0
         self.last_summary: dict | None = None
@@ -99,6 +120,9 @@ class MainWindow(QMainWindow):
         self._flash_seq = 0
         self._persistent_footer = ""
         self._chrome_done = False
+        self.preview_worker: PreviewWorker | None = None
+        self._preview_cache: dict[str, dict] = {}
+        self._preview_token = 0
 
         self._build_ui()
         self.tick_timer = QTimer(self)
@@ -116,8 +140,18 @@ class MainWindow(QMainWindow):
         root = QWidget()
         root.setObjectName("root")
         self.setCentralWidget(root)
-        outer = QVBoxLayout(root)
-        outer.setContentsMargins(30, 22, 30, 16)
+        root_lay = QVBoxLayout(root)
+        root_lay.setContentsMargins(30, 12, 30, 12)
+        root_lay.setSpacing(8)
+
+        # App-wide navigation bar: Lookup + tool pages + the AI Lawyer shortcut (always visible)
+        self.nav_bar = QHBoxLayout()
+        self.nav_bar.setSpacing(3)
+        root_lay.addLayout(self.nav_bar)
+
+        self.lookup_page = QWidget()
+        outer = QVBoxLayout(self.lookup_page)
+        outer.setContentsMargins(0, 4, 0, 0)
         outer.setSpacing(14)
 
         # ---- header --------------------------------------------------------
@@ -134,7 +168,7 @@ class MainWindow(QMainWindow):
         wordmark = QLabel("SHERLOCK")
         wordmark.setObjectName("wordmark")
         wordmark.setFont(theme.spaced_font(17, QFont.Weight.Black, 3.4))
-        tagline = QLabel("Hunt down accounts by username across the web")
+        tagline = QLabel("OSINT lookups, public records, property, devices, laws & live radio")
         tagline.setObjectName("tagline")
         tagline.setFont(theme.font(9))
         title_col.addWidget(wordmark)
@@ -177,12 +211,12 @@ class MainWindow(QMainWindow):
         row1.setSpacing(12)
         self.username_edit = QLineEdit()
         self.username_edit.setObjectName("username")
-        self.username_edit.setPlaceholderText("Enter a username to hunt…")
+        self.username_edit.setPlaceholderText("Enter a username, email, phone, address, or IP address…")
         self.username_edit.setFixedHeight(52)
         self.username_edit.setClearButtonEnabled(True)
-        self.username_edit.setToolTip("The username to look up. Press Enter to start the hunt.")
+        self.username_edit.setToolTip("Username, email, phone number, address or IP address — press Enter to look up (Ctrl+K)")
         self.username_edit.returnPressed.connect(self._on_return_pressed)
-        self.username_edit.textEdited.connect(self._on_username_edited)
+        self.username_edit.textChanged.connect(self._on_username_edited)
         row1.addWidget(self.username_edit, 1)
 
         self.hunt_btn = QPushButton("Hunt")
@@ -190,13 +224,23 @@ class MainWindow(QMainWindow):
         self.hunt_btn.setFixedHeight(52)
         self.hunt_btn.setMinimumWidth(168)
         self.hunt_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.hunt_btn.setToolTip("Start hunting (Enter)")
+        self.hunt_btn.setToolTip("Start the hunt or lookup (Enter)")
         self.hunt_btn.clicked.connect(self._start_hunt)
         row1.addWidget(self.hunt_btn)
         cl.addLayout(row1)
 
         row2 = QHBoxLayout()
         row2.setSpacing(9)
+        row2.addWidget(_opt_label("Look up"))
+        self.type_combo = QComboBox()
+        self.type_combo.addItems(lookups.TYPE_CHOICES)
+        self.type_combo.setFixedHeight(34)
+        self.type_combo.setMinimumWidth(112)
+        self.type_combo.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.type_combo.setToolTip("What to look up. Auto detects emails, phone numbers, addresses and IP addresses; pick a type to force it.")
+        self.type_combo.currentIndexChanged.connect(self._on_type_changed)
+        row2.addWidget(self.type_combo)
+        row2.addSpacing(8)
         row2.addWidget(_opt_label("Sites"))
         self.scope_combo = QComboBox()
         self.scope_combo.addItems(["All sites", "Popular sites", "Custom sites…"])
@@ -302,7 +346,8 @@ class MainWindow(QMainWindow):
 
         self.search_edit = QLineEdit()
         self.search_edit.setObjectName("search")
-        self.search_edit.setPlaceholderText("Filter sites…")
+        self.search_edit.setPlaceholderText("Filter results…")
+        self.search_edit.setToolTip("Filter results by site, source or details (Ctrl+F)")
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.setFixedWidth(210)
         self.search_edit.setFixedHeight(32)
@@ -372,6 +417,7 @@ class MainWindow(QMainWindow):
         self.table.sortByColumn(1, Qt.SortOrder.AscendingOrder)
         self.table.linkClicked.connect(self._open_row)
         self.table.rowActivated.connect(self._open_row)
+        self.table.selectionModel().currentRowChanged.connect(self._refresh_details)
         self.model.rowsInserted.connect(lambda *_: self._refresh_no_match())
         self.model.modelReset.connect(self._refresh_no_match)
         self.proxy.rowsInserted.connect(lambda *_: self._refresh_no_match())
@@ -379,6 +425,50 @@ class MainWindow(QMainWindow):
         self.proxy.layoutChanged.connect(self._refresh_no_match)
         self.results_stack.addWidget(self.table)
         rl.addWidget(self.results_stack, 1)
+
+        # detail strip: full context + link of the highlighted row, plus live page preview
+        self.details_bar = QFrame()
+        self.details_bar.setObjectName("detailsBar")
+        dl = QHBoxLayout(self.details_bar)
+        dl.setContentsMargins(16, 9, 16, 10)
+        dl.setSpacing(12)
+        self.preview_thumb = QLabel()
+        self.preview_thumb.setFixedSize(64, 64)
+        self.preview_thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview_thumb.setStyleSheet(f"background-color: {theme.SURFACE_2}; border: 1px solid {theme.BORDER}; border-radius: 8px;")
+        self.preview_thumb.hide()
+        dl.addWidget(self.preview_thumb, 0, Qt.AlignmentFlag.AlignTop)
+        detail_col = QVBoxLayout()
+        detail_col.setSpacing(3)
+        self.detail_title = QLabel("Details")
+        self.detail_title.setObjectName("detailTitle")
+        self.detail_title.setFont(theme.font(9.5, QFont.Weight.Bold))
+        self.detail_title.setWordWrap(True)
+        self.details_label = QLabel("Select a result row to see its full details here.")
+        self.details_label.setObjectName("detailText")
+        self.details_label.setFont(theme.font(9))
+        self.details_label.setWordWrap(True)
+        self.details_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.details_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.preview_label = QLabel("")
+        self.preview_label.setObjectName("detailText")
+        self.preview_label.setFont(theme.font(9))
+        self.preview_label.setWordWrap(True)
+        self.preview_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.preview_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.preview_label.hide()
+        detail_col.addWidget(self.detail_title)
+        detail_col.addWidget(self.details_label)
+        detail_col.addWidget(self.preview_label)
+        dl.addLayout(detail_col, 1)
+        self.preview_btn = QPushButton("Live preview")
+        self.preview_btn.setObjectName("ghostAccent")
+        self.preview_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.preview_btn.setToolTip("Fetch the page title, description and image live")
+        self.preview_btn.clicked.connect(self._start_preview)
+        dl.addWidget(self.preview_btn, 0, Qt.AlignmentFlag.AlignTop)
+        self.details_bar.hide()
+        rl.addWidget(self.details_bar)
         outer.addWidget(self.results_card, 1)
 
         # ---- footer --------------------------------------------------------
@@ -413,6 +503,91 @@ class MainWindow(QMainWindow):
         outer.addLayout(footer)
 
         self.filter_buttons["all"].setChecked(True)
+
+        # keyboard shortcuts (Ctrl+K / Ctrl+F / Ctrl+1..4 / Esc)
+        QShortcut(QKeySequence("Ctrl+K"), self, activated=self._focus_search_box)
+        QShortcut(QKeySequence("Ctrl+L"), self, activated=self._focus_search_box)
+        QShortcut(QKeySequence("Ctrl+F"), self, activated=self._focus_filter_box)
+        for number, key in enumerate(("all", "claimed", "available", "issues"), start=1):
+            QShortcut(QKeySequence(f"Ctrl+{number}"), self, activated=lambda k=key: self._on_filter(k) if self.worker is None else None)
+        QShortcut(QKeySequence("Escape"), self, activated=self._on_escape)
+
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self.lookup_page)
+        root_lay.addWidget(self.pages, 1)
+        self._current_page = "lookup"
+        self.tool_pages = {}
+        self._build_navigation()
+        self._build_tool_pages()
+
+    # ---------------------------------------------------- pages / navigation
+    def _build_navigation(self) -> None:
+        self.nav_buttons: dict[str, QPushButton] = {}
+        entries = [
+            ("lookup", "🔎  Lookup"),
+            ("offenders", "Offenders"),
+            ("property", "Property & Utilities"),
+            ("imei", "IMEI"),
+            ("legal", "Laws & AI"),
+            ("radio", "Radio Scanner"),
+        ]
+        for key, text in entries:
+            b = QPushButton(text)
+            b.setObjectName("nav")
+            b.setCheckable(True)
+            b.setAutoExclusive(False)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setToolTip(f"Open {text.replace('🔎  ', '')}")
+            b.clicked.connect(lambda checked=False, k=key: self._select_page(k))
+            self.nav_buttons[key] = b
+            self.nav_bar.addWidget(b)
+        self.nav_bar.addStretch(1)
+        self.ai_btn = QPushButton("  AI Lawyer")
+        self.ai_btn.setObjectName("aiPill")
+        self.ai_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.ai_btn.setToolTip("Ask the AI Lawyer a legal question — legal information assistant available on every page")
+        icon_path = resources.asset("lawyer.png")
+        if icon_path.exists():
+            self.ai_btn.setIcon(QIcon(str(icon_path)))
+            self.ai_btn.setIconSize(QSize(28, 28))
+        self.ai_btn.clicked.connect(self._open_ai_lawyer)
+        self.nav_bar.addWidget(self.ai_btn)
+        self.nav_buttons["lookup"].setChecked(True)
+
+    def _build_tool_pages(self) -> None:
+        from .tools_ai_radio import create_tool_pages
+        self.tool_pages = create_tool_pages()
+        for key, page in self.tool_pages.items():
+            self.pages.addWidget(page)
+
+    def _select_page(self, key: str) -> None:
+        if key != "lookup" and key not in self.tool_pages:
+            key = "lookup"
+        for k, b in self.nav_buttons.items():
+            b.setChecked(k == key)
+        page = self.lookup_page if key == "lookup" else self.tool_pages[key]
+        self._current_page = key
+        self.pages.setCurrentWidget(page)
+        titles = {
+            "lookup": "OSINT Lookup, Public Records, Property, IMEI, Laws & Live Scanner",
+            "offenders": "Offenders & Criminal Records",
+            "property": "Property & Utilities",
+            "imei": "IMEI & Device Lookup",
+            "legal": "Laws & AI Lawyer",
+            "radio": "Live Scanner — Police, Fire & EMS",
+        }
+        self.setWindowTitle("Sherlock — " + titles.get(key, "Tools"))
+        if key != "lookup":
+            try:
+                page.activated()
+            except Exception:
+                pass
+
+    def _open_ai_lawyer(self) -> None:
+        self._select_page("legal")
+        page = self.tool_pages.get("legal")
+        if page is not None and hasattr(page, "show_ai_tab"):
+            page.show_ai_tab()
 
     # ------------------------------------------------------- window chrome
     def showEvent(self, event):  # noqa: N802
@@ -519,66 +694,147 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------- hunt flow
     def _on_username_edited(self, _text: str) -> None:
+        self._refresh_mode_controls()
         if self.worker is None:
             self._flash_seq += 1
             self.footer_label.setStyleSheet("")
             self.footer_label.setText(self._persistent_footer or "Ready")
 
+    # ---------------------------------------------------- target type / mode
+    def _mode_is_username(self) -> bool:
+        return lookups.resolve_mode(self.username_edit.text(), self.type_combo.currentIndex()) == "username"
+
+    def _on_type_changed(self, _index: int = 0) -> None:
+        self._refresh_mode_controls()
+        self._apply_placeholder()
+
+    def _apply_placeholder(self) -> None:
+        idx = self.type_combo.currentIndex()
+        placeholders = {
+            0: "Enter a username, email, phone, address, or IP address…",
+            1: "Enter a username to hunt…",
+            2: "Enter an email address to look up (name@example.com)…",
+            3: "Enter a phone number (e.g. +1 415 555 2671)…",
+            4: "Enter a street address, city, or “lat, lon” coordinates…",
+            5: "Enter an IPv4 or IPv6 address (e.g. 8.8.8.8)…",
+        }
+        self.username_edit.setPlaceholderText(placeholders.get(idx, placeholders[0]))
+
+    def _refresh_mode_controls(self) -> None:
+        """Site-only controls apply to username hunts; lookups use live checks instead."""
+        idle = self.worker is None
+        is_user = self._mode_is_username()
+        self.scope_combo.setEnabled(idle and is_user)
+        self.nsfw_check.setEnabled(idle and is_user)
+        self.scope_combo.setToolTip(
+            "All sites, a curated list of popular ones, or your own selection"
+            if is_user else "Site scope applies to username hunts only — this target uses live lookups"
+        )
+        self.nsfw_check.setToolTip(
+            "Also check adult sites (excluded by default)"
+            if is_user else "NSFW filter applies to username hunts only"
+        )
+
+    def _focus_search_box(self) -> None:
+        self.username_edit.setFocus()
+        self.username_edit.selectAll()
+
+    def _focus_filter_box(self) -> None:
+        self.search_edit.setFocus()
+        self.search_edit.selectAll()
+
+    def _on_escape(self) -> None:
+        if self.worker is not None:
+            self._cancel_hunt()
+        elif self.search_edit.hasFocus() and self.search_edit.text():
+            self.search_edit.clear()
+        elif self.username_edit.hasFocus() and self.username_edit.text():
+            self.username_edit.clear()
+        else:
+            self.search_edit.clear()
+            self._on_filter("all")
+
     def _on_return_pressed(self) -> None:
         if self.worker is None:
             self._start_hunt()
 
-    def _start_hunt(self, username: str | None = None) -> None:
+    def _start_hunt(self, username: str | None = None, mode_hint: str | None = None) -> None:
         if self.worker is not None:
             return
+        if mode_hint in lookups.MODES:
+            idx = lookups.TYPE_TO_MODE.index(mode_hint)
+            self.type_combo.blockSignals(True)
+            self.type_combo.setCurrentIndex(idx)
+            self.type_combo.blockSignals(False)
+            self._apply_placeholder()
         raw = self.username_edit.text() if username is None else username
-        name, err = normalize_username(raw)
-        if err:
-            self._flash(err, error=True, timeout_ms=2800)
-            self.username_edit.setFocus()
-            self.username_edit.selectAll()
-            return
-        sites = self._active_site_data()
-        if not sites:
-            QMessageBox.information(
-                self, "No sites selected",
-                "There are no sites in the current scope. Pick another scope or update the site list.",
-            )
-            return
+        mode = lookups.resolve_mode(raw, self.type_combo.currentIndex())
 
-        self.username_edit.setText(name)
-        self.current_username = name
+        sites: dict[str, dict] | None = None
+        if mode == "username":
+            target, err = normalize_username(raw)
+            if err:
+                self._flash(err, error=True, timeout_ms=2800)
+                self.username_edit.setFocus()
+                self.username_edit.selectAll()
+                return
+            sites = self._active_site_data()
+            if not sites:
+                QMessageBox.information(
+                    self, "No sites selected",
+                    "There are no sites in the current scope. Pick another scope or update the site list.",
+                )
+                return
+            planned = len(sites)
+        else:
+            target, err = lookups.validate_target(mode, raw)
+            if err:
+                self._flash(err, error=True, timeout_ms=3200)
+                self.username_edit.setFocus()
+                self.username_edit.selectAll()
+                return
+            planned = lookups.check_count(mode)
+
+        self.username_edit.setText(target)
+        self.current_username = target
+        self.current_mode = mode
         self.current_rows = []
         self.last_summary = None
-        self.scope_count = len(sites)
+        self.scope_count = planned
         self.model.clear()
+        self._set_mode_labels(mode)
         self.stats_claimed.set_value(0)
         self.stats_available.set_value(0)
         self.stats_issues.set_value(0)
-        self.stats_checked.set_value(f'0<span style="font-size:10pt;color:{theme.FAINT};"> / {len(sites)}</span>')
+        self.stats_checked.set_value(f'0<span style="font-size:10pt;color:{theme.FAINT};"> / {planned}</span>')
         if self.search_edit.text():
             self.search_edit.blockSignals(True)
             self.search_edit.clear()
             self.search_edit.blockSignals(False)
             self.proxy.set_search("")
         self._on_filter("all")
+        self._refresh_mode_controls()
 
         self.results_stack.setCurrentIndex(1)
         self.progress_widget.show()
-        self.progress_bar.setRange(0, len(sites))
+        self.progress_bar.setRange(0, planned)
         self.progress_bar.setValue(0)
-        self.activity_label.setText(f"Hunting ‘{name}’ across {len(sites)} sites…")
+        start_activity = self._running_text(planned)
+        self.activity_label.setText(start_activity)
         self.elapsed_label.setText("0:00")
         self.started_at = time.monotonic()
         self._persistent_footer = ""
 
-        worker = SearchWorker(
-            name,
-            sites,
-            timeout=int(self.timeout_spin.value()),
-            proxy=self.proxy_edit.text().strip() or None,
-            parent=self,
-        )
+        if mode == "username":
+            worker = SearchWorker(
+                target, sites, timeout=int(self.timeout_spin.value()),
+                proxy=self.proxy_edit.text().strip() or None, parent=self,
+            )
+        else:
+            worker = SearchWorker(
+                target, None, timeout=int(self.timeout_spin.value()),
+                proxy=self.proxy_edit.text().strip() or None, parent=self, mode=mode,
+            )
         worker.site_done.connect(self._on_site_done)
         worker.hunt_done.connect(self._on_hunt_done)
         worker.hunt_failed.connect(self._on_hunt_failed)
@@ -586,19 +842,45 @@ class MainWindow(QMainWindow):
         worker.finished.connect(worker.deleteLater)
         self.worker = worker
         self._set_running(True)
-        self._flash(f"Hunting ‘{name}’ on {len(sites)} sites…", timeout_ms=0)
+        self._flash(start_activity, timeout_ms=0)
         self.tick_timer.start()
         worker.start()
         self._update_actions()
+        self._refresh_details()
+
+    def _running_text(self, total: int) -> str:
+        if self.current_mode == "username":
+            return f"Hunting \u2018{self.current_username}\u2019 across {total} sites\u2026"
+        label = "IP" if self.current_mode == "ip" else lookups.mode_label(self.current_mode)
+        return f"Looking up {label} \u2018{self.current_username}\u2019 \u2014 {total} live checks\u2026"
+
+    def _set_mode_labels(self, mode: str) -> None:
+        if mode == "username":
+            captions = ("Claimed", "Available", "Unknown / blocked", "Sites checked")
+            filters = ("All", "Claimed", "Available", "Issues")
+        else:
+            captions = ("Found", "Not found", "Warnings", "Checks run")
+            filters = ("All", "Found", "Not found", "Issues")
+        for card, cap in zip((self.stats_claimed, self.stats_available, self.stats_issues, self.stats_checked), captions):
+            card.set_caption(cap)
+        for (key, _old), text in zip(FILTERS, filters):
+            self.filter_buttons[key].setText(text)
+        self.open_all_btn.setText("Open all found" if mode == "username" else "Open all links")
 
     def _set_running(self, running: bool) -> None:
         self.hunt_btn.setEnabled(not running)
-        self.hunt_btn.setText("Hunting…" if running else "Hunt")
+        if running:
+            self.hunt_btn.setText("Looking up…" if self.current_mode != "username" else "Hunting…")
+        else:
+            self.hunt_btn.setText("Hunt")
         self.username_edit.setEnabled(not running)
-        self.scope_combo.setEnabled(not running)
+        self.type_combo.setEnabled(not running)
+        idle = not running
+        is_user = self._mode_is_username()
+        self.scope_combo.setEnabled(idle and is_user)
         self.timeout_spin.setEnabled(not running)
         self.proxy_edit.setEnabled(not running)
-        self.nsfw_check.setEnabled(not running)
+        self.nsfw_check.setEnabled(idle and is_user)
         self.update_btn.setEnabled(not running)
         self.cancel_btn.setEnabled(running)
         self.cancel_btn.setText("Cancel")
@@ -628,7 +910,13 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(c["total"])
         # Keep the "Cancelling…" message visible while late results trickle in.
         if self.worker is None or not self.worker.cancelled:
-            self.activity_label.setText(f"Hunting ‘{self.current_username}’ — {c['total']} of {self.scope_count} checked")
+            if self.current_mode == "username":
+                self.activity_label.setText(f"Hunting \u2018{self.current_username}\u2019 \u2014 {c['total']} of {self.scope_count} checked")
+            else:
+                label = "IP" if self.current_mode == "ip" else lookups.mode_label(self.current_mode)
+                self.activity_label.setText(
+                    f"Looking up {label} \u2018{self.current_username}\u2019 \u2014 {c['total']} of {self.scope_count} checks"
+                )
         self._refresh_no_match()
 
     def _on_tick(self) -> None:
@@ -647,7 +935,8 @@ class MainWindow(QMainWindow):
             "username": self.current_username,
             "total_sites": self.scope_count,
             "scanned": len(rows),
-            "counts": {k: c[k] for k in ("claimed", "available", "unknown", "illegal", "waf")},
+            "mode": self.current_mode,
+            "counts": {k: c[k] for k in ("claimed", "available", "unknown", "illegal", "waf", "info")},
             "claimed": c["claimed"],
             "elapsed": elapsed,
         }
@@ -683,16 +972,36 @@ class MainWindow(QMainWindow):
         c = summary["counts"]
         total = summary["total_sites"]
         scanned = summary["scanned"]
-        if cancelled:
-            activity = f"Hunt cancelled — {scanned} of {total} sites checked, {c['claimed']} claimed"
-            footer = f"Hunt cancelled — partial results kept ({scanned} of {total} sites checked)."
+        mode = self.current_mode
+        if mode == "username":
+            base = summary.get("base_sites") or total
+            if cancelled:
+                activity = f"Hunt cancelled \u2014 {scanned} of {total} checks done, {c['claimed']} claimed"
+                footer = f"Hunt cancelled \u2014 partial results kept ({scanned} of {total} checks done)."
+            else:
+                activity = f"Hunt complete \u2014 {c['claimed']} claimed across {base} sites + related people"
+                footer = (f"Hunt complete \u2014 {c['claimed']} claimed across {base} sites (+ related people) "
+                          f"in {exports.format_time(elapsed)}.")
         else:
-            activity = f"Hunt complete — {c['claimed']} claimed across {total} sites"
-            footer = f"Hunt complete — {c['claimed']} claimed across {total} sites in {exports.format_time(elapsed)}."
+            warnings = c.get("issues", c.get("unknown", 0) + c.get("waf", 0) + c.get("illegal", 0))
+            if cancelled:
+                activity = f"Lookup cancelled \u2014 {scanned} of {total} checks run, {c['claimed']} found"
+                footer = f"Lookup cancelled \u2014 partial results kept ({scanned} of {total} checks run)."
+            else:
+                activity = (
+                    f"Lookup complete \u2014 {c['claimed']} found \u00b7 {c.get('info', 0)} info \u00b7 "
+                    f"{warnings} warning{'s' if warnings != 1 else ''}"
+                )
+                footer = (
+                    f"Lookup complete \u2014 {c['claimed']} found, {warnings} warning{'s' if warnings != 1 else ''}, "
+                    f"{c.get('info', 0)} info across {total} checks in {exports.format_time(elapsed)}."
+                )
         self.activity_label.setText(activity)
         self._persistent_footer = footer
         self._flash(footer, timeout_ms=0)
-        self.history = history.add_entry(self.current_username, c["claimed"], total, elapsed, cancelled)
+        self.history = history.add_entry(
+            self.current_username, c["claimed"], total, elapsed, cancelled, mode=mode
+        )
         self._refresh_recent_empty()
         self._update_actions()
         self._refresh_no_match()
@@ -703,9 +1012,10 @@ class MainWindow(QMainWindow):
         for b in (self.copy_btn, self.csv_btn, self.json_btn, self.html_btn):
             b.setEnabled(done)
         self.open_all_btn.setEnabled(bool(claimed))
+        noun = "claimed profile" if self.current_mode == "username" else "found link"
         self.open_all_btn.setToolTip(
-            f"Open {len(claimed)} claimed profile{'s' if len(claimed) != 1 else ''} in your default browser"
-            if claimed else "Open the claimed profiles in your default browser"
+            f"Open {len(claimed)} {noun}{'s' if len(claimed) != 1 else ''} in your default browser"
+            if claimed else f"Open the {noun}s in your default browser"
         )
 
     # --------------------------------------------------- filter / search
@@ -721,9 +1031,108 @@ class MainWindow(QMainWindow):
 
     def _refresh_no_match(self, *_args) -> None:
         if self.model.rowCount() > 0 and self.proxy.rowCount() == 0:
-            self.table.set_no_match_visible(True, "No sites match the current filter.")
+            self.table.set_no_match_visible(True, "No rows match the current filter.")
         else:
             self.table.set_no_match_visible(False)
+        self._refresh_details()
+
+    def _selected_row(self) -> SiteRow | None:
+        idx = self.table.currentIndex()
+        if idx.isValid():
+            row = idx.data(ROW_ROLE)
+            if row is not None:
+                return row
+        if self.proxy.rowCount() > 0:
+            return self.proxy.index(0, 0).data(ROW_ROLE)
+        return None
+
+    def _refresh_details(self, *_args) -> None:
+        """Show the full context + link of the selected (or first visible) row."""
+        has_rows = self.proxy.rowCount() > 0 and self.results_stack.currentIndex() == 1
+        self.details_bar.setVisible(has_rows)
+        self._preview_token += 1
+        self.preview_label.hide()
+        self.preview_label.setText("")
+        self.preview_thumb.hide()
+        self.preview_thumb.clear()
+        self.preview_btn.setEnabled(False)
+        if not has_rows:
+            return
+        row = self._selected_row()
+        if row is None:
+            return
+        self.detail_title.setText(f"{row.site}  \u00b7  {row.display_label}")
+        lines = []
+        if row.context:
+            lines.append(str(row.context))
+        if row.url:
+            lines.append(row.url)
+        self.details_label.setText("\n".join(lines) if lines else "No additional details for this row.")
+        can_preview = preview.is_previewable(row.url) and self.worker is None
+        self.preview_btn.setEnabled(can_preview)
+        self.preview_btn.setToolTip(
+            "Fetch the page title, description and image live" if can_preview
+            else ("Preview becomes available when the hunt finishes" if preview.is_previewable(row.url) else "This row has no web page to preview")
+        )
+        if can_preview and row.url in self._preview_cache:
+            self._display_preview(self._preview_cache[row.url], cached=True)
+
+    def _start_preview(self) -> None:
+        row = self._selected_row()
+        if row is None or not preview.is_previewable(row.url) or self.worker is not None:
+            return
+        url = row.url
+        if url in self._preview_cache:
+            self._display_preview(self._preview_cache[url], cached=True)
+            return
+        if self.preview_worker is not None and self.preview_worker.isRunning():
+            return
+        token = self._preview_token
+        self.preview_btn.setEnabled(False)
+        self.preview_label.setText("Fetching live preview\u2026")
+        self.preview_label.show()
+        worker = PreviewWorker(url, timeout=float(self.timeout_spin.value()),
+                               proxy=self.proxy_edit.text().strip() or None, parent=self)
+        worker.loaded.connect(lambda payload, u=url, t=token: self._on_preview_loaded(u, t, payload))
+        worker.finished.connect(worker.deleteLater)
+        self.preview_worker = worker
+        worker.start()
+
+    def _on_preview_loaded(self, url: str, token: int, payload: dict) -> None:
+        self.preview_worker = None
+        self._preview_cache[url] = payload
+        row = self._selected_row()
+        if token == self._preview_token and row is not None and row.url == url:
+            self._display_preview(payload, cached=False)
+
+    def _display_preview(self, payload: dict, cached: bool = False) -> None:
+        page: preview.PagePreview | None = payload.get("preview") if isinstance(payload, dict) else None
+        image = payload.get("image") if isinstance(payload, dict) else None
+        if page is None:
+            return
+        if page.error:
+            self.preview_label.setText(f"Live preview failed \u2014 {page.error}")
+            self.preview_thumb.hide()
+            self.preview_thumb.clear()
+        else:
+            meta = " \u00b7 ".join(x for x in (page.site_name, page.host, f"HTTP {page.status}" if page.status else "") if x)
+            lines = [("Live preview: " if not cached else "Live preview (cached): ") + page.title]
+            if page.description:
+                lines.append(page.description)
+            if meta:
+                lines.append(meta)
+            self.preview_label.setText("\n".join(lines))
+            if image:
+                pix = QPixmap()
+                if pix.loadFromData(image):
+                    self.preview_thumb.setPixmap(pix.scaled(60, 60, Qt.AspectRatioMode.KeepAspectRatio,
+                                                           Qt.TransformationMode.SmoothTransformation))
+                    self.preview_thumb.show()
+            else:
+                self.preview_thumb.hide()
+        self.preview_label.show()
+        row = self._selected_row()
+        self.preview_btn.setEnabled(bool(row is not None and preview.is_previewable(row.url) and self.worker is None))
 
     # ---------------------------------------------------------- footer
     def _flash(self, text: str, error: bool = False, timeout_ms: int = 4000) -> None:
@@ -743,16 +1152,16 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------- history
     def _refresh_recent_empty(self) -> None:
         if self.history:
-            self.empty_title.setText("Ready for another hunt")
+            self.empty_title.setText("Ready for another lookup")
             self.empty_sub.setText(
-                "Pick a recent hunt below or type a new username above. Sherlock probes hundreds of sites in parallel\n"
-                "and streams in every profile it finds — claimed accounts first."
+                "Pick a recent lookup below, or type a username, email, phone number, address or IP address above.\n"
+                "Username hunts probe hundreds of sites in parallel; lookups run live email, phone, address and IP checks."
             )
         else:
             self.empty_title.setText("No hunts yet")
             self.empty_sub.setText(
-                "Type a username above and press Hunt. Sherlock probes hundreds of sites in parallel\n"
-                "and streams in every profile it finds — claimed accounts first."
+                "Type a username, email, phone number, address or IP address above and press Hunt.\n"
+                "Username hunts probe hundreds of sites in parallel; lookups run live email, phone, address and IP checks."
             )
         lay = self.recent_layout
         while lay.count():
@@ -767,11 +1176,14 @@ class MainWindow(QMainWindow):
         for col in range(3):
             lay.setColumnStretch(col, 0)
         for i, entry in enumerate(self.history[:6]):
-            btn = QPushButton(f"{entry['username']}  ·  {entry['claimed']} claimed")
+            kind = entry.get("type", "username")
+            unit = "claimed" if kind == "username" else "found"
+            shown = entry["username"] if len(entry["username"]) <= 24 else entry["username"][:23] + "\u2026"
+            btn = QPushButton(f"{shown}  \u00b7  {entry['claimed']} {unit}")
             btn.setObjectName("filter")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setToolTip(f"Hunt “{entry['username']}” again ({history.relative_time(entry)})")
-            btn.clicked.connect(lambda checked=False, u=entry["username"]: self._start_hunt(u))
+            btn.setToolTip(f"Look up \u201c{entry['username']}\u201d again ({history.relative_time(entry)})")
+            btn.clicked.connect(lambda checked=False, u=entry["username"], m=kind: self._start_hunt(u, mode_hint=m))
             lay.addWidget(btn, i // 3, i % 3, Qt.AlignmentFlag.AlignCenter)
 
     def _show_history_menu(self) -> None:
@@ -780,17 +1192,21 @@ class MainWindow(QMainWindow):
             act = menu.addAction("No searches yet")
             act.setEnabled(False)
         else:
-            head = menu.addAction("Recent searches")
+            head = menu.addAction("Recent lookups")
             head.setEnabled(False)
             for entry in self.history:
-                label = f"{entry['username']}  —  {entry['claimed']} claimed"
+                kind = entry.get("type", "username")
+                unit = "claimed" if kind == "username" else "found"
+                label = f"{entry['username']}  \u2014  {entry['claimed']} {unit}"
+                if kind != "username":
+                    label = f"[{kind}] {label}"
                 if entry.get("cancelled"):
                     label += " (cancelled)"
                 rel = history.relative_time(entry)
                 if rel:
-                    label += f"  ·  {rel}"
+                    label += f"  \u00b7  {rel}"
                 act = menu.addAction(label)
-                act.triggered.connect(lambda checked=False, u=entry["username"]: self._start_hunt(u))
+                act.triggered.connect(lambda checked=False, u=entry["username"], m=kind: self._start_hunt(u, mode_hint=m))
             menu.addSeparator()
             clear = menu.addAction("Clear history")
             clear.triggered.connect(lambda checked=False: self._clear_history())
@@ -816,28 +1232,32 @@ class MainWindow(QMainWindow):
     def _copy_links(self) -> None:
         if self.worker is not None:
             return
-        found = exports.found_rows(self.current_rows)
+        found = [r for r in exports.found_rows(self.current_rows) if r.url]
+        lookup = self.current_mode != "username"
         if not found:
-            self._flash("No claimed profiles to copy.", error=True, timeout_ms=2500)
+            self._flash("No links to copy yet." if lookup else "No claimed profiles to copy.", error=True, timeout_ms=2500)
             return
         text = "\n".join(r.url for r in found if r.url)
         QGuiApplication.clipboard().setText(text)
-        self._flash(f"Copied {len(found)} profile link{'s' if len(found) != 1 else ''} to the clipboard.", timeout_ms=3500)
+        noun = "link" if lookup else "profile link"
+        self._flash(f"Copied {len(found)} {noun}{'s' if len(found) != 1 else ''} to the clipboard.", timeout_ms=3500)
 
     def _open_all_found(self) -> None:
         if self.worker is not None:
             return
         found = [r for r in exports.found_rows(self.current_rows) if r.url]
+        lookup = self.current_mode != "username"
+        noun = "found link" if lookup else "claimed profile"
         if not found:
-            self._flash("No claimed profiles to open.", error=True, timeout_ms=2500)
+            self._flash("No links to open yet." if lookup else "No claimed profiles to open.", error=True, timeout_ms=2500)
             return
         opening = found[:OPEN_ALL_LIMIT]
         if len(found) > OPEN_ALL_LIMIT:
             question = (
-                f"Open the first {OPEN_ALL_LIMIT} of {len(found)} claimed profiles in your default browser?"
+                f"Open the first {OPEN_ALL_LIMIT} of {len(found)} {noun}s in your default browser?"
             )
         else:
-            question = f"Open {len(found)} claimed profile{'s' if len(found) != 1 else ''} in your default browser?"
+            question = f"Open {len(found)} {noun}{'s' if len(found) != 1 else ''} in your default browser?"
         answer = QMessageBox.question(
             self, "Open claimed profiles", question,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
@@ -882,7 +1302,7 @@ class MainWindow(QMainWindow):
             if kind == "csv":
                 out = fn(path, username, rows)
             else:
-                out = fn(path, username, rows, elapsed=elapsed)
+                out = fn(path, username, rows, elapsed=elapsed, mode=self.current_mode)
         except OSError as exc:
             QMessageBox.warning(self, "Export failed", f"Could not write the file:\n\n{exc}")
             return
@@ -948,6 +1368,11 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------- exit
     def closeEvent(self, event):  # noqa: N802
         self.tick_timer.stop()
+        for page in getattr(self, "tool_pages", {}).values():
+            try:
+                page.shutdown()
+            except Exception:
+                pass
         worker = self.worker
         if worker is not None:
             self.worker = None
@@ -964,6 +1389,14 @@ class MainWindow(QMainWindow):
                     except (RuntimeError, TypeError):
                         pass
                 _LINGERING_WORKERS.append(worker)
+        pworker = self.preview_worker
+        if pworker is not None and pworker.isRunning():
+            pworker.setParent(None)
+            try:
+                pworker.loaded.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+            _LINGERING_WORKERS.append(pworker)
         for w in (self.update_worker, self.excl_worker):
             if w is not None:
                 w.wait(800)

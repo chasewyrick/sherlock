@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 // MARK: - Query status
@@ -9,6 +10,7 @@ enum QueryStatus: String, Codable, CaseIterable, Sendable {
     case unknown
     case waf
     case illegal
+    case info
 
     var label: String {
         switch self {
@@ -17,17 +19,19 @@ enum QueryStatus: String, Codable, CaseIterable, Sendable {
         case .unknown: return "Unknown"
         case .waf: return "Blocked"
         case .illegal: return "Invalid"
+        case .info: return "Info"
         }
     }
 
-    /// Sort order used for the default "relevance" listing (claimed first).
+    /// Sort order used for the default "relevance" listing (claimed, then info, warnings, available).
     var rank: Int {
         switch self {
         case .claimed: return 0
-        case .unknown: return 1
-        case .waf: return 2
-        case .illegal: return 3
-        case .available: return 4
+        case .info: return 1
+        case .unknown: return 2
+        case .waf: return 3
+        case .illegal: return 4
+        case .available: return 5
         }
     }
 }
@@ -43,8 +47,12 @@ struct SiteResult: Identifiable, Hashable, Sendable {
     let queryTime: Double?
     let context: String?
     let httpStatus: Int?
+    /// Optional short pill label override (lookup rows use "Found", "Not found", "Info", "Exposed", ...).
+    var label: String? = nil
 
     var id: String { site }
+
+    var displayLabel: String { label ?? status.label }
 
     /// Display domain, e.g. `github.com`.
     var domain: String {
@@ -58,10 +66,15 @@ struct SiteResult: Identifiable, Hashable, Sendable {
 
     var hasProfileURL: Bool { !url.isEmpty }
 
-    /// The profile URL can be opened (only claimed rows; available rows have no profile).
+    /// Claimed results (profiles / found accounts) — used by "Copy links" and "Open all found".
     var opensProfile: Bool { status == .claimed && !url.isEmpty }
 
-    var profileURL: URL? { opensProfile ? URL(string: url) : nil }
+    /// Any row that carries a meaningful link: found profiles, lookup info links and RDAP/OSM links.
+    var profileURL: URL? {
+        guard !url.isEmpty, status == .claimed || status == .info || status == .available else { return nil }
+        if status == .available && label == nil { return nil } // username "Available" rows keep a hypothetical URL only
+        return URL(string: url)
+    }
 
     var timeText: String {
         guard let queryTime else { return "—" }
@@ -266,8 +279,14 @@ struct HistoryEntry: Codable, Identifiable, Hashable, Sendable {
     let elapsed: Double
     let date: Date
     let cancelled: Bool
+    /// "username" (default / legacy), "email", "phone", "address" or "ip".
+    var mode: String? = nil
 
-    var id: String { username.lowercased() }
+    var id: String { username.lowercased() + "|" + (mode ?? "username") }
+
+    var targetMode: TargetMode {
+        TargetMode(rawValue: mode ?? "username") ?? .username
+    }
 
     var timeText: String {
         if elapsed < 1 { return "\(Int((elapsed * 1000).rounded())) ms" }
@@ -278,6 +297,177 @@ struct HistoryEntry: Codable, Identifiable, Hashable, Sendable {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .abbreviated
         return formatter.localizedString(for: date, relativeTo: Date())
+    }
+}
+
+// MARK: - Target modes (username / email / phone / address / ip)
+
+enum TargetMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case username
+    case email
+    case phone
+    case address
+    case ip
+
+    var id: String { rawValue }
+
+    var noun: String {
+        switch self {
+        case .username: return "username"
+        case .email: return "email"
+        case .phone: return "phone number"
+        case .address: return "address"
+        case .ip: return "IP address"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .username: return "Username"
+        case .email: return "Email"
+        case .phone: return "Phone"
+        case .address: return "Address"
+        case .ip: return "IP address"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .username: return "at"
+        case .email: return "envelope"
+        case .phone: return "phone"
+        case .address: return "mappin.and.ellipse"
+        case .ip: return "network"
+        }
+    }
+
+    /// Number of live checks a lookup runs (nil for username hunts, which depend on the site scope).
+    var checkCount: Int? {
+        switch self {
+        case .username: return nil
+        case .email: return 10
+        case .phone: return 5
+        case .address: return 6
+        case .ip: return 6
+        }
+    }
+
+    var isLookup: Bool { self != .username }
+}
+
+/// What the user picked in the "Look up as" menu; `.auto` detects the target type from the text.
+enum InputType: String, CaseIterable, Identifiable, Sendable {
+    case auto
+    case username
+    case email
+    case phone
+    case address
+    case ip
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .auto: return "Auto detect"
+        case .username: return "Username"
+        case .email: return "Email"
+        case .phone: return "Phone"
+        case .address: return "Address"
+        case .ip: return "IP address"
+        }
+    }
+
+    var forcedMode: TargetMode? {
+        switch self {
+        case .auto: return nil
+        case .username: return .username
+        case .email: return .email
+        case .phone: return .phone
+        case .address: return .address
+        case .ip: return .ip
+        }
+    }
+}
+
+enum TargetResolver {
+    private static let emailRegex = try! NSRegularExpression(
+        pattern: "^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$"
+    )
+    private static let phoneChars = CharacterSet(charactersIn: "+0123456789 ()-.")
+
+    static func digits(_ text: String) -> String {
+        String(text.filter { $0.isNumber })
+    }
+
+    static func isValidIPv4(_ text: String) -> Bool {
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return false }
+        for part in parts {
+            guard !part.isEmpty, part.count <= 3, part.allSatisfy({ $0.isNumber }), let value = Int(part), value <= 255 else { return false }
+            if part.count > 1 && part.hasPrefix("0") { return false }
+        }
+        return true
+    }
+
+    static func isValidIP(_ text: String) -> Bool {
+        if isValidIPv4(text) { return true }
+        guard text.contains(":") else { return false }
+        var addr = in6_addr()
+        return text.withCString { inet_pton(AF_INET6, $0, &addr) } == 1
+    }
+
+    static func looksLikePhone(_ text: String) -> Bool {
+        guard !text.isEmpty, text.unicodeScalars.allSatisfy({ phoneChars.contains($0) }) else { return false }
+        let count = digits(text).count
+        guard (7...15).contains(count) else { return false }
+        if text.hasPrefix("+") { return true }
+        return text.contains(where: { " ()-.".contains($0) })
+    }
+
+    /// Resolve the target type from the text plus the user's chosen input type.
+    static func resolve(_ raw: String, input: InputType) -> TargetMode {
+        if let forced = input.forcedMode { return forced }
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return .username }
+        if text.contains("@") { return .email }
+        if isValidIP(text) { return .ip }
+        if looksLikePhone(text) { return .phone }
+        if text.contains(where: { $0.isWhitespace }) || text.contains(",") { return .address }
+        return .username
+    }
+
+    static func isEmail(_ text: String) -> Bool {
+        guard text.count <= 254 else { return false }
+        let range = NSRange(text.startIndex..., in: text)
+        return emailRegex.firstMatch(in: text, range: range) != nil
+    }
+
+    /// Validate and normalize a lookup target. Returns (normalized, errorMessage).
+    static func validate(_ mode: TargetMode, _ raw: String) -> (String, String?) {
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch mode {
+        case .username:
+            return (t, SherlockEngine.validate(username: t))
+        case .email:
+            guard isEmail(t) else { return ("", "Enter a valid email address (e.g. name@example.com).") }
+            return (t.lowercased(), nil)
+        case .phone:
+            guard !t.isEmpty, t.unicodeScalars.allSatisfy({ phoneChars.contains($0) }) else {
+                return ("", "Enter a valid phone number (digits, spaces, - ( ) . and an optional leading +).")
+            }
+            let n = digits(t).count
+            guard (7...15).contains(n) else { return ("", "Enter a valid phone number (7–15 digits, e.g. +1 415 555 2671).") }
+            return (t, nil)
+        case .address:
+            let collapsed = t.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            guard collapsed.count >= 3, collapsed.count <= 300 else {
+                return ("", "Enter a street address, city, or 'lat, lon' coordinates.")
+            }
+            return (collapsed, nil)
+        case .ip:
+            guard isValidIP(t) else { return ("", "Enter a valid IPv4 or IPv6 address.") }
+            return (t, nil)
+        }
     }
 }
 

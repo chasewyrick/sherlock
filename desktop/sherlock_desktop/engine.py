@@ -24,7 +24,7 @@ from PySide6.QtCore import QThread, Signal
 from sherlock_project.query import sherlock
 from sherlock_project.sites import SitesInformation
 
-from . import resources
+from . import lookups, related, resources
 
 # Curated "popular sites" preset (names must exist in data.json; unknown names are ignored).
 POPULAR_SITES: list[str] = [
@@ -44,7 +44,7 @@ POPULAR_SITES: list[str] = [
     "SlideShare", "Scribd", "Imgur", "Giphy", "Pastebin", "Fandom", "Itch.io",
 ]
 
-STATUS_KEYS = ("claimed", "available", "unknown", "illegal", "waf")
+STATUS_KEYS = ("claimed", "available", "unknown", "illegal", "waf", "info")
 
 
 def status_key(status) -> str:
@@ -63,6 +63,17 @@ class SiteRow:
     query_time: Optional[float] = None
     context: Optional[str] = None
     http_status: object = None
+    label: str = ""
+
+    @property
+    def display_label(self) -> str:
+        """Short pill label: per-row override (lookups) or the default for the status."""
+        if self.label:
+            return self.label
+        return {
+            "claimed": "Claimed", "available": "Available", "unknown": "Unknown",
+            "waf": "Blocked", "illegal": "Invalid", "info": "Info",
+        }.get(self.status, "Unknown")
 
     def to_dict(self) -> dict:
         return {
@@ -70,6 +81,7 @@ class SiteRow:
             "url": self.url,
             "url_main": self.url_main,
             "status": self.status,
+            "label": self.display_label,
             "query_time": self.query_time,
             "context": self.context,
             "http_status": self.http_status,
@@ -195,18 +207,20 @@ class SearchWorker(QThread):
     hunt_failed = Signal(str)
     hunt_cancelled = Signal()
 
-    def __init__(self, username: str, site_data: dict[str, dict], timeout: int = 30,
-                 proxy: str | None = None, parent=None):
+    def __init__(self, username: str, site_data: dict[str, dict] | None = None, timeout: int = 30,
+                 proxy: str | None = None, parent=None, mode: str = "username"):
         super().__init__(parent)
         self.username = username
-        self.site_data = site_data
+        self.site_data = site_data or {}
+        self.mode = mode
         self.timeout = timeout
         self.proxy = proxy or None
         self.cancelled = False
         self.rows: list[SiteRow] = []
-        self.url_main_by_site = {name: info.get("urlMain", "") for name, info in site_data.items()}
+        self.url_main_by_site = {name: info.get("urlMain", "") for name, info in self.site_data.items()}
         self.started_at = 0.0
         self.elapsed = 0.0
+        self.planned = (len(self.site_data) + related.CHECK_COUNT_USERNAME) if mode == "username" else lookups.check_count(mode)
 
     def cancel(self) -> None:
         self.cancelled = True
@@ -214,16 +228,20 @@ class SearchWorker(QThread):
 
     def run(self) -> None:  # executed in the worker thread
         self.started_at = time.monotonic()
-        notify = _WorkerNotify(self)
         try:
-            sherlock(
-                self.username,
-                copy.deepcopy(self.site_data),
-                notify,
-                proxy=self.proxy,
-                timeout=self.timeout,
-            )
-        except _Cancelled:
+            if self.mode == "username":
+                notify = _WorkerNotify(self)
+                sherlock(
+                    self.username,
+                    copy.deepcopy(self.site_data),
+                    notify,
+                    proxy=self.proxy,
+                    timeout=self.timeout,
+                )
+                self._run_related()
+            else:
+                self._run_lookup()
+        except (_Cancelled, lookups.LookupCancelled):
             self.elapsed = time.monotonic() - self.started_at
             self.hunt_cancelled.emit()
             return
@@ -234,13 +252,53 @@ class SearchWorker(QThread):
         self.elapsed = time.monotonic() - self.started_at
         self.hunt_done.emit(self.summary())
 
+    def _run_related(self) -> None:
+        """GitHub / Keybase 'related people' checks appended to username hunts."""
+        def on_row(row: SiteRow) -> None:
+            if self.cancelled or self.isInterruptionRequested():
+                self.cancelled = True
+                raise lookups.LookupCancelled()
+            self.rows.append(row)
+            self.site_done.emit(row)
+
+        related.related_for_username(
+            self.username, timeout=self.timeout, proxy=self.proxy, on_row=on_row,
+            is_cancelled=lambda: self.cancelled or self.isInterruptionRequested(),
+        )
+
+    def _run_lookup(self) -> None:
+        """Email / phone / address / IP lookups (live checks streamed as rows)."""
+        fn = {
+            "email": lookups.lookup_email,
+            "phone": lookups.lookup_phone,
+            "address": lookups.lookup_address,
+            "ip": lookups.lookup_ip,
+        }[self.mode]
+
+        def on_row(row: SiteRow) -> None:
+            if self.cancelled or self.isInterruptionRequested():
+                self.cancelled = True
+                raise lookups.LookupCancelled()
+            self.rows.append(row)
+            self.site_done.emit(row)
+
+        fn(
+            self.username,
+            timeout=self.timeout,
+            proxy=self.proxy,
+            on_row=on_row,
+            is_cancelled=lambda: self.cancelled or self.isInterruptionRequested(),
+        )
+
     def summary(self) -> dict:
         counts = {key: 0 for key in STATUS_KEYS}
         for row in self.rows:
             counts[row.status] = counts.get(row.status, 0) + 1
         return {
             "username": self.username,
-            "total_sites": len(self.site_data),
+            "mode": self.mode,
+            "total_sites": self.planned,
+            "base_sites": len(self.site_data) if self.mode == "username" else None,
             "scanned": len(self.rows),
             "counts": counts,
             "claimed": counts.get("claimed", 0),
@@ -299,6 +357,6 @@ def normalize_username(raw: str) -> tuple[str, str | None]:
 
 
 def row_rank(row) -> tuple:
-    """Default sort: claimed first, then issues, then available; alphabetical within."""
-    order = {"claimed": 0, "unknown": 1, "waf": 2, "illegal": 3, "available": 4}
+    """Default sort: claimed first, then info, issues, available; alphabetical within."""
+    order = {"claimed": 0, "info": 1, "unknown": 2, "waf": 3, "illegal": 4, "available": 5}
     return (order.get(row.status, 9), row.site.lower())
