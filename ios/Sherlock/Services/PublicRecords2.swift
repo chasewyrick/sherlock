@@ -253,7 +253,7 @@ enum OffenderService {
         data["fname"] = AppHTTP.collapse(first).uppercased()
         data["inclaliasnames"] = "on"; data["incaroffenders"] = "on"; data["searchbutton1"] = "Search the Registry"
         let (_, body, _) = try await AppHTTP.postForm("\(regBase)/search.aspx", fields: data, timeout: 24, session: session, referer: regBase + "/")
-        let html = String(body, encoding: .utf8) ?? ""
+        let html = String(data: body, encoding: .utf8) ?? ""
         let text = AppHTTP.htmlToText(html)
         var total = 0
         if let m = text.firstMatch("([\\d,]+)\\s*matches") { total = Int(m[1].replacingOccurrences(of: ",", with: "")) ?? 0 }
@@ -522,7 +522,7 @@ enum PropertyService {
         report.rows.append(PropertyRow(title: "Property location", detail: [loc.address, String(format: "coordinates %.5f, %.5f", loc.lat, loc.lon), "geocoder match \(Int(loc.score))%", "geocoded live via ArcGIS World Geocoder · map: OpenStreetMap"].joined(separator: " · "), url: osmURL))
         if let parcel = parcelRes {
             let a = parcel.attrs
-            func g(_ k: String) -> String { text(a[k]) }
+            func g(_ k: String) -> String { PropertyService.text(a[k]) }
             let owner = [g("ownname"), g("ownname2")].filter { !$0.isEmpty }.joined(separator: " & ")
             let mailing = [g("mailadd"), g("maddstname")].filter { !$0.isEmpty }.joined(separator: " ") + (g("mcity").isEmpty ? "" : ", \(g("mcity"))") + " " + [g("mstate"), g("mzip")].filter { !$0.isEmpty }.joined(separator: " ")
             let site = [g("siteadd"), g("scity")].filter { !$0.isEmpty }.joined(separator: ", ")
@@ -804,7 +804,7 @@ enum BurnPermitService {
         guard let (code, data) = try? await AppHTTP.get(base + "/", timeout: 20, session: session), code == 200 else { return [] }
         _ = data
         guard let (_, body, _) = try? await AppHTTP.postForm(base + "/processcounty.asp", fields: ["county": county, "Submit": "Go!"], timeout: 22, session: session, referer: base + "/") else { return [] }
-        let html = String(body, encoding: .utf8) ?? ""
+        let html = String(data: body, encoding: .utf8) ?? ""
         guard let sel = html.firstMatch("<select[^>]+name=\"datestart\"[^>]*>([\\s\\S]*?)</select>") else { return [] }
         return sel[1].allMatches("<option[^>]*value=\"([^\"]+)\"").map { AppHTTP.collapse($0[1]) }.filter { !$0.isEmpty }
     }
@@ -855,7 +855,7 @@ enum BurnPermitService {
         guard let (_, body1, _) = try? await AppHTTP.postForm(base + "/processcounty.asp", fields: ["county": slug, "Submit": "Go!"], timeout: 25, session: session, referer: base + "/") else {
             result.message = "Could not open the N.C. Forest Service permit form."; result.errors = [result.message]; return result
         }
-        let formHTML = String(body1, encoding: .utf8) ?? ""
+        let formHTML = String(data: body1, encoding: .utf8) ?? ""
         guard formHTML.contains("permit_process") else {
             result.message = "The N.C. Forest Service did not return its permit form right now."; result.errors = [result.message]; return result
         }
@@ -874,7 +874,7 @@ enum BurnPermitService {
         }
         payload["phone"] = AppHTTP.collapse(rawFields["phone"] ?? "").filter { $0.isNumber }
         payload["zipcode"] = String(AppHTTP.collapse(rawFields["zipcode"] ?? "").prefix(5))
-        for m in materials where selected.contains(m) { payload[m] = m }
+        for item in BurnPermitService.materials where selected.contains(item.key) { payload[item.key] = item.key }
         guard let (httpStatus, body2, finalURL) = try? await AppHTTP.postForm(base + "/permit_process.asp", fields: payload, timeout: 35, session: session, referer: base + "/burn_standard.asp") else {
             result.message = "Submitting to the N.C. Forest Service failed. Check your connection and try again."; result.errors = [result.message]; return result
         }
