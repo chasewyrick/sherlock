@@ -502,8 +502,17 @@ final class SherlockStore: ObservableObject {
     /// Jump to a Records tool from anywhere (e.g. Home quick links or the AI welcome card).
     func openRecord(_ route: RecordRoute) {
         aiSheetVisible = false
-        recordsRoute = route
-        selectedTab = 1
+        if selectedTab == 1 {
+            recordsRoute = route
+        } else {
+            // Switch to the Records tab first, then push the route on the next runloop turn so the
+            // destination is presented even if the Records tab had not been created yet.
+            selectedTab = 1
+            recordsRoute = nil
+            DispatchQueue.main.async { [weak self] in
+                self?.recordsRoute = route
+            }
+        }
     }
 
     /// Clear the shared AI conversation (and any attached research).

@@ -63,7 +63,6 @@ struct DocumentActions: View {
     var remoteURL: String? = nil
     var remoteLabel: String = "Download original"
 
-    @StateObject private var store = DocumentStore.shared
     @State private var textFile: URL?
     @State private var remoteFile: URL?
     @State private var busy = false
