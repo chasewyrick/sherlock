@@ -92,7 +92,7 @@ extension CourtService {
             return ([], "", "No case page URL is available.")
         }
         do {
-            let (status, data) = try await AppHTTP.get(hit.url, timeout: 34)
+            let (status, data) = try await AppHTTP.get(hit.url, headers: CourtService.webHeaders, timeout: 34)
             guard status == 200 else { return ([], "", "The case page answered HTTP \(status).") }
             let html = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
             let docs = parseCaseDocuments(html: html, pageURL: hit.url)

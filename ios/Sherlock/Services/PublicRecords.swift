@@ -108,6 +108,8 @@ struct CourtResult {
 enum CourtService {
     static let clBase = "https://www.courtlistener.com/"
     static let ncBase = "https://www.ncappellatecourts.org"
+    /// CourtListener's CDN rejects non-browser user agents (HTTP 403), so public page/search requests use a Safari UA.
+    static let webHeaders = ["User-Agent": SherlockEngine.userAgent, "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"]
 
     static func looksLikeDocket(_ raw: String) -> Bool {
         let q = AppHTTP.collapse(raw).uppercased().replacingOccurrences(of: " ", with: "")
@@ -148,7 +150,7 @@ enum CourtService {
     }
 
     static func searchCourtListener(_ query: String, type: String) async throws -> [CourtHit] {
-        let (status, data) = try await AppHTTP.get(clBase, query: [URLQueryItem(name: "q", value: query), URLQueryItem(name: "type", value: type)], timeout: 26)
+        let (status, data) = try await AppHTTP.get(clBase, query: [URLQueryItem(name: "q", value: query), URLQueryItem(name: "type", value: type)], headers: webHeaders, timeout: 26)
         guard status == 200 else { throw NSError(domain: "Courts", code: status, userInfo: [NSLocalizedDescriptionKey: "CourtListener answered HTTP \(status)"]) }
         let html = String(data: data, encoding: .utf8) ?? ""
         return Array(parseCourtListener(html).prefix(10))

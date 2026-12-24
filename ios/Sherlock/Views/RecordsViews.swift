@@ -572,11 +572,11 @@ struct DacRecordCard: View {
                     Text("+ \(record.charges.count - 10) more charge(s) — open the official record for all.").font(.system(size: 11, weight: .medium, design: .rounded)).foregroundStyle(Color.textMuted)
                 }
             }
-            if let url = URL(string: record.detailURL) {
-                Link(destination: url) {
-                    Label("Open official NC DAC record", systemImage: "arrow.up.right.square")
-                        .font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(Color(hex: 0x60A5FA))
-                }
+            HStack(spacing: 5) {
+                Text("Full record, all charges, save, share & official link")
+                    .font(.system(size: 11.5, weight: .bold, design: .rounded)).foregroundStyle(Color.gold)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.textFaint)
             }
             Text("An arrest/charge is not a conviction. Court files & documents: NC eCourts Portal (portal-nc.tylertech.cloud/Portal).")
                 .font(.system(size: 10.5, weight: .regular, design: .rounded)).foregroundStyle(Color.textFaint)
