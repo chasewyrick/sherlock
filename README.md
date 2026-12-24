@@ -18,14 +18,22 @@ Hunt down accounts by username across hundreds of social networks — now as a *
 
 - **Enter a username → Hunt.** Every selected site is probed in parallel (20 requests at a time) and results stream in live.
 - **Claimed first.** Results are colour-coded: **Claimed** (profile found), **Available** (not found), **Unknown** (timeout / connection error), **Blocked** (WAF challenge) and **Invalid** (username cannot exist there). Claimed rows get a green accent, sort to the top, and open in your browser.
-- **Scopes.** Check **All sites** (~460 after the NSFW filter), a curated **Popular sites** preset (~90), or a **Custom** list you pick yourself.
+- **Scopes.** Check **All sites** (~570 after the NSFW filter; the manifest holds 596 sites), a curated **Popular sites** preset (~87), or a **Custom** list you pick yourself.
 - **Filters & search.** Filter by All / Claimed / Available / Issues and search site names or domains.
 - **Recent hunts** are remembered (tap one to re-run it).
 - **Options.** Per-site timeout, optional proxy (desktop), include-NSFW toggle.
-- **Fresh site list.** Pull the latest `data.json` from the upstream sherlock-project whenever you want; a bundled copy always works offline. Upstream's false-positive exclusion list is applied automatically.
+- **Fresh site list.** Pull the latest `data.json` from the upstream sherlock-project whenever you want; the bundled copy is the live upstream manifest (596 sites, synced 2026-12-24) and still works offline. Upstream's false-positive exclusion list is applied automatically.
 - **Export.**
   - Desktop: Copy links, CSV, JSON, and a self-contained styled **HTML report**.
   - iOS: Copy claimed links and share/export a **CSV** via the system share sheet.
+
+## Live data, never simulated
+
+Every result shown by either app comes from a **real HTTP request made at hunt time** to the site's live page/API, evaluated by the Sherlock detection rules. There is no demo mode, mock transport or canned result set in the shipped apps:
+
+- Desktop probes run through the upstream `sherlock_project.query.sherlock()` engine (`requests` / `requests-futures`); iOS runs `SherlockEngine.probe()` (`URLSession` directly from the iPhone). Both use the live site URLs from `data.json` and fetch updates/exclusions from GitHub when online.
+- The local fixture server (`desktop/sherlock_desktop/selftest.py`, `ios/scripts/fixture_server.py`) exists only inside the test-only paths (`--selftest`, `--smoke`, and CI's Swift `EngineSelftest`) and is never loaded by `Sherlock.exe` or the iOS app during normal use.
+- "Claimed" is a point-in-time live answer from the site; "Unknown"/"Blocked" are inconclusive network/WAF answers. Nothing is cached or precomputed between hunts.
 
 ## Repository layout
 

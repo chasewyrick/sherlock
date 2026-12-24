@@ -14,7 +14,7 @@ A native SwiftUI app for iOS 17+ that runs the Sherlock username hunt **entirely
 
 ### Behaviour details
 
-- **Scopes** — All usable sites (bundled list minus upstream's false-positive exclusions and, by default, NSFW sites), a curated Popular preset (~90 sites), or your own Custom selection (persisted in `UserDefaults`).
+- **Scopes** — All usable sites (bundled list minus upstream's false-positive exclusions and, by default, NSFW sites), a curated Popular preset (~87 sites), or your own Custom selection (persisted in `UserDefaults`).
 - **Engine** (`Services/SherlockEngine.swift`) mirrors `sherlock_project/query.py`:
   - `status_code` probes use `HEAD` by default; `message` / `response_url` probes use `GET`; explicit `request_method` (`GET`/`HEAD`/`POST`/`PUT`) and JSON `request_payload` (with `{}` interpolation) are supported.
   - `message` detection checks `errorMsg` (string or list) in the response body; `status_code` honours `errorCode` (int or list) and non-2xx codes; `response_url` disables redirects (per-task `URLSessionTaskDelegate`) and treats 2xx as claimed.
@@ -22,7 +22,7 @@ A native SwiftUI app for iOS 17+ that runs the Sherlock username hunt **entirely
   - Cloudflare / AWS WAF / PerimeterX fingerprints mark a result **Blocked**.
   - Timeouts and connection failures become **Unknown** with a context string ("Timeout Error", "Error Connecting", …).
   - 20 requests in flight via a sliding-window `TaskGroup`; **Cancel is immediate** — it sets the cancel flag and cancels the hunt task, which cancels the in-flight `URLSession` requests so the engine wakes up and keeps only the results that already completed.
-- **Site list updates** — Settings → *Update site list from GitHub* downloads the newest manifest, validates it (≥100 valid entries) and caches it in Application Support. The bundled copy always works offline. Upstream's exclusion list is fetched once at launch (best effort).
+- **Site list updates** — Settings → *Update site list from GitHub* downloads the newest manifest, validates it (≥100 valid entries) and caches it in Application Support. The bundled copy is the live upstream manifest (596 sites, synced 2026-12-24) and always works offline. Every hunt probes the real sites live via `URLSession` — there is no simulation path in the app. Upstream's exclusion list is fetched once at launch (best effort).
 - **Persistence** — settings, custom site selection and the last 14 hunts are stored in `UserDefaults`.
 - **Networking note** — `Info.plist` sets `NSAllowsArbitraryLoads` because a handful of legacy sites in the upstream manifest only serve `http://`. Everything else is standard HTTPS.
 - **Export** — after a hunt, a CSV (`username,site,url,status,response_time_s,http_status,context`) is written to the temp directory and offered through `ShareLink`.

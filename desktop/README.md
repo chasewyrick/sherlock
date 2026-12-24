@@ -10,7 +10,7 @@ A native dark-themed Windows app (Python + PySide6) around the Sherlock username
 - **Status-aware results table** — site + domain, colour-coded pill (Claimed / Available / Unknown / Blocked / Invalid), response time, clickable **Open ↗** link. Claimed rows get a green accent and sort first by default; click headers to sort by site, status, time or link.
 - **Summary cards** — Claimed, Available, Unknown / blocked, Sites checked (`n / total`).
 - **Progress row** — activity text, animated progress bar, elapsed clock (`m:ss`), **Cancel** (keeps partial results and leaves the bar where it stopped). Closing the window mid-hunt never hangs on slow requests: the worker is detached and the process exits cleanly.
-- **Scopes** — All sites, Popular sites (curated preset), Custom sites (searchable checklist dialog with *Popular only* preset). NSFW sites are excluded unless **Include NSFW sites** is ticked.
+- **Scopes** — All sites (~570 non-NSFW of 596 in the synced upstream manifest), Popular sites (curated preset of 87), Custom sites (searchable checklist dialog with *Popular only* preset). NSFW sites are excluded unless **Include NSFW sites** is ticked.
 - **Options** — per-site timeout (5–180 s), optional HTTP/SOCKS proxy, include NSFW.
 - **Filters** — All / Claimed / Available / Issues chips + quick site/domain search, with a friendly empty-state when nothing matches.
 - **Recent hunts** — last 14 hunts persisted in `%APPDATA%\Sherlock\history.json`; chips on the home screen and a **Recent ▾** menu on the results card re-run a username.
@@ -91,7 +91,11 @@ desktop/
 - `SearchWorker` deep-copies the selected site dict, runs `sherlock(username, sites, notify, proxy, timeout)` on a `QThread`, and emits a Qt signal per `QueryResult` from the notify callback. **Cancel** sets a flag that raises out of the notify callback, keeping partial results.
 - `engine.load_site_data()` uses upstream `SitesInformation` with the bundled/cached manifest path; `filter_nsfw`, `popular_subset` and the custom selection build each hunt's scope.
 - `ResultProxy` provides the status category filter, text search, and Sherlock-aware column sorting (claimed → unknown → blocked → invalid → available on the Status column).
-- The model/delegate paints rows directly (`QStyledItemDelegate`) for smooth scrolling with ~480 rows and consistent dark styling.
+- The model/delegate paints rows directly (`QStyledItemDelegate`) for smooth scrolling with ~600 rows and consistent dark styling.
+
+### Live probing
+
+All hunts are live: `SearchWorker` calls the upstream `sherlock()` engine, which sends real HTTP requests to the site URLs in the manifest (live `data.json`, in-memory only — results are never cached between hunts). Fixtures are used exclusively by `--selftest` and `--smoke`.
 
 ### Data locations
 
