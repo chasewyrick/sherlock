@@ -175,6 +175,7 @@ class ToolPage(QWidget):
     """Base class for tool pages: keeps workers alive and detaches them safely on close."""
 
     page_key = ""
+    ai_requested = Signal(str, str)  # (research label, grounded context) -> AI Lawyer
 
     def __init__(self, parent=None):
         super().__init__(parent)

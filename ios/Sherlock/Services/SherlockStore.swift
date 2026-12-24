@@ -1,8 +1,14 @@
 import Combine
 import Foundation
 
-/// App-wide state for Sherlock for iPhone: settings, site manifest, the active hunt
-/// and search history. All mutation happens on the main actor.
+struct AIResearchAttachment: Identifiable, Equatable {
+    let id = UUID()
+    let label: String
+    let text: String
+}
+
+/// App-wide state for Sherlock for iPhone: settings, site manifest, the active hunt or
+/// lookup, search history, and AI research attachments. All mutation happens on the main actor.
 @MainActor
 final class SherlockStore: ObservableObject {
     enum Phase: Equatable {
@@ -32,6 +38,11 @@ final class SherlockStore: ObservableObject {
         didSet { defaults.set(Array(customSites), forKey: Keys.customSites) }
     }
 
+    /// What the user chose in the "Look up as" menu (Auto / Username / Email / Phone / Address / IP).
+    @Published var inputType: InputType {
+        didSet { defaults.set(inputType.rawValue, forKey: Keys.inputType) }
+    }
+
     // MARK: Manifest
 
     @Published private(set) var allSites: [String: SiteEntry] = [:]
@@ -40,12 +51,16 @@ final class SherlockStore: ObservableObject {
     @Published private(set) var isUpdatingSites = false
     private var exclusionsLoaded = false
 
-    // MARK: Active hunt
+    // MARK: Active hunt / lookup
 
     @Published var username: String = ""
     @Published private(set) var phase: Phase = .idle
     @Published private(set) var results: [SiteResult] = []
+    /// Number of checks the current run expects (sites + related checks for username hunts, or checks for lookups).
     @Published private(set) var totalSites: Int = 0
+    /// Sites checked for username hunts (without the related-people rows).
+    @Published private(set) var baseSites: Int = 0
+    @Published private(set) var activeMode: TargetMode = .username
     @Published private(set) var elapsed: Double = 0
     @Published private(set) var wasCancelled: Bool = false
     @Published private(set) var cancelRequested: Bool = false
@@ -58,6 +73,11 @@ final class SherlockStore: ObservableObject {
 
     @Published private(set) var history: [HistoryEntry] = []
 
+    // MARK: AI Lawyer (app-wide)
+
+    @Published var aiSheetVisible = false
+    @Published var aiResearch: [AIResearchAttachment] = []
+
     private let defaults = UserDefaults.standard
     private var huntTask: Task<Void, Never>?
     private var ticker: Task<Void, Never>?
@@ -69,6 +89,7 @@ final class SherlockStore: ObservableObject {
         static let scope = "sherlock.scope"
         static let customSites = "sherlock.customSites"
         static let history = "sherlock.history"
+        static let inputType = "sherlock.inputType"
     }
 
     // MARK: Init
@@ -83,6 +104,11 @@ final class SherlockStore: ObservableObject {
             scope = savedScope
         } else {
             scope = .all
+        }
+        if let rawInput = store.string(forKey: Keys.inputType), let savedInput = InputType(rawValue: rawInput) {
+            inputType = savedInput
+        } else {
+            inputType = .auto
         }
         if let data = store.data(forKey: Keys.history),
            let savedHistory = try? JSONDecoder().decode([HistoryEntry].self, from: data) {
@@ -104,7 +130,7 @@ final class SherlockStore: ObservableObject {
         a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
     }
 
-    /// Sites the next hunt will check, based on the selected scope.
+    /// Sites the next username hunt will check, based on the selected scope.
     func sitesForCurrentScope() -> [SiteEntry] {
         let usable = usableSites
         switch scope {
@@ -118,7 +144,7 @@ final class SherlockStore: ObservableObject {
         }
     }
 
-    /// Number of sites the next hunt would check (shown on the home screen).
+    /// Number of sites the next username hunt would check (shown on the home screen).
     var activeSiteCount: Int { sitesForCurrentScope().count }
 
     /// Sites offered in the custom-site picker (alphabetical, respects the NSFW toggle).
@@ -150,6 +176,67 @@ final class SherlockStore: ObservableObject {
         customSites = names
     }
 
+    // MARK: Mode helpers
+
+    /// Mode the search box would use right now (input type + auto detection); used on the Home screen.
+    var pickupMode: TargetMode {
+        TargetResolver.resolve(username, input: inputType)
+    }
+
+    /// Mode of the current / most recent run. While idle this follows the Home screen picker.
+    var targetMode: TargetMode {
+        phase == .idle ? pickupMode : activeMode
+    }
+
+    var isUsernameMode: Bool { targetMode == .username }
+
+    var modeTitle: String {
+        switch targetMode {
+        case .username: return "Username hunt"
+        case .email: return "Email lookup"
+        case .phone: return "Phone lookup"
+        case .address: return "Address lookup"
+        case .ip: return "IP address lookup"
+        }
+    }
+
+    var modeIcon: String { targetMode.symbol }
+
+    // Mode-aware result labels
+    var claimedTitle: String { isUsernameMode ? "Claimed" : "Found" }
+    var availableTitle: String { isUsernameMode ? "Available" : "Not found" }
+    var issuesTitle: String { isUsernameMode ? "Issues" : "Warnings" }
+    var totalTitle: String { isUsernameMode ? "Sites checked" : "Checks run" }
+
+    func filterTitle(_ item: ResultFilter) -> String {
+        switch item {
+        case .all: return "All"
+        case .claimed: return claimedTitle
+        case .available: return availableTitle
+        case .issues: return issuesTitle
+        }
+    }
+
+    /// Home screen summary of what will run.
+    var plannedSummary: String {
+        let mode = pickupMode
+        if mode == .username {
+            let count = activeSiteCount
+            if count == 0 {
+                return scope == .custom ? "No sites selected yet — pick some to start" : "No sites available"
+            }
+            return "\(count) site\(count == 1 ? "" : "s") + \(RelatedLookup.usernameCheckCount) related-people checks will run in parallel"
+        }
+        let count = mode.checkCount ?? 0
+        let extra: String
+        switch mode {
+        case .email: extra = " (incl. 3 related-people checks)"
+        case .address: extra = " (incl. GitHub users nearby)"
+        default: extra = ""
+        }
+        return "\(count) live checks will run\(extra)"
+    }
+
     // MARK: Derived hunt data
 
     var counts: (claimed: Int, available: Int, issues: Int, total: Int) {
@@ -161,15 +248,20 @@ final class SherlockStore: ObservableObject {
             case .claimed: claimed += 1
             case .available: available += 1
             case .unknown, .waf, .illegal: issues += 1
+            case .info: break
             }
         }
         return (claimed, available, issues, results.count)
     }
 
-    /// Results after the active filter chip and search text, relevance-sorted (claimed first).
+    var infoCount: Int {
+        results.filter { $0.status == .info }.count
+    }
+
+    /// Results after the active filter chip and search text, relevance-sorted (claimed first, then info).
     var visibleResults: [SiteResult] {
         let needle = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filtered = results.filter { result in
+        let indexed = results.enumerated().filter { _, result in
             switch filter {
             case .all:
                 break
@@ -181,18 +273,25 @@ final class SherlockStore: ObservableObject {
                 if !(result.status == .unknown || result.status == .waf || result.status == .illegal) { return false }
             }
             guard !needle.isEmpty else { return true }
-            return result.site.lowercased().contains(needle) || result.domain.lowercased().contains(needle)
+            let hay = [result.site, result.domain, result.context ?? "", result.label ?? ""].joined(separator: " ").lowercased()
+            return hay.contains(needle)
         }
-        return filtered.sorted { a, b in
-            if a.status.rank != b.status.rank { return a.status.rank < b.status.rank }
-            let byName = a.site.localizedCaseInsensitiveCompare(b.site)
-            if byName != .orderedSame { return byName == .orderedAscending }
-            return a.site < b.site
-        }
+        let usernameMode = isUsernameMode
+        return indexed.sorted { a, b in
+            if a.element.status.rank != b.element.status.rank {
+                return a.element.status.rank < b.element.status.rank
+            }
+            if usernameMode {
+                let byName = a.element.site.localizedCaseInsensitiveCompare(b.element.site)
+                if byName != .orderedSame { return byName == .orderedAscending }
+            }
+            return a.offset < b.offset
+        }.map { $0.element }
     }
 
+    /// Claimed/found rows that carry a link (used by "Copy links").
     var claimedResults: [SiteResult] {
-        results.filter { $0.opensProfile }
+        results.filter { $0.status == .claimed && !$0.url.isEmpty }
             .sorted { $0.site.localizedCaseInsensitiveCompare($1.site) == .orderedAscending }
     }
 
@@ -200,28 +299,44 @@ final class SherlockStore: ObservableObject {
         claimedResults.map(\.url).joined(separator: "\n")
     }
 
-    // MARK: Hunting
+    // MARK: Hunting / lookup
 
-    func startHunt(username raw: String? = nil) {
+    /// Runs a username hunt or one of the live lookups. `mode` re-runs a history entry in its original mode.
+    func startHunt(username raw: String? = nil, mode modeOverride: TargetMode? = nil) {
         guard phase != .hunting else { return }
         let name = (raw ?? username).trimmingCharacters(in: .whitespacesAndNewlines)
-        if let message = SherlockEngine.validate(username: name) {
-            errorMessage = message
-            return
-        }
-        let sites = sitesForCurrentScope()
-        guard !sites.isEmpty else {
-            if scope == .custom {
-                errorMessage = "No sites selected for the Custom scope. Choose sites or switch to All / Popular."
-            } else {
-                errorMessage = "No sites are available. Open Settings and update the site list."
+        let mode = modeOverride ?? TargetResolver.resolve(name, input: inputType)
+        var normalized = name
+        var sites: [SiteEntry] = []
+
+        if mode == .username {
+            if let message = SherlockEngine.validate(username: name) {
+                errorMessage = message
+                return
             }
-            return
+            sites = sitesForCurrentScope()
+            guard !sites.isEmpty else {
+                if scope == .custom {
+                    errorMessage = "No sites selected for the Custom scope. Choose sites or switch to All / Popular."
+                } else {
+                    errorMessage = "No sites are available. Open Settings and update the site list."
+                }
+                return
+            }
+        } else {
+            let (value, message) = TargetResolver.validate(mode, name)
+            if let message {
+                errorMessage = message
+                return
+            }
+            normalized = value
         }
 
-        username = name
+        username = normalized
+        activeMode = mode
         results = []
-        totalSites = sites.count
+        baseSites = mode == .username ? sites.count : (mode.checkCount ?? 0)
+        totalSites = mode == .username ? sites.count + RelatedLookup.usernameCheckCount : (mode.checkCount ?? 0)
         elapsed = 0
         wasCancelled = false
         cancelRequested = false
@@ -235,14 +350,24 @@ final class SherlockStore: ObservableObject {
 
         huntTask = Task { [weak self] in
             guard let self else { return }
-            let collected = await SherlockEngine.hunt(
-                username: name,
-                sites: sites,
-                timeout: TimeInterval(self.timeout),
-                isCancelled: { [weak self] in self?.cancelRequested ?? true },
-                onResult: { [weak self] result in self?.append(result) }
-            )
-            self.finish(collected: collected)
+            let timeout = TimeInterval(self.timeout)
+            let isCancelled: @MainActor () -> Bool = { [weak self] in self?.cancelRequested ?? true }
+            let onRow: @MainActor (SiteResult) -> Void = { [weak self] row in self?.append(row) }
+            if mode == .username {
+                _ = await SherlockEngine.hunt(
+                    username: name, sites: sites, timeout: timeout,
+                    isCancelled: isCancelled, onResult: onRow
+                )
+                if !(Task.isCancelled || self.cancelRequested) {
+                    _ = await RelatedLookup.rows(forUsername: name, timeout: 8, isCancelled: isCancelled, onResult: onRow)
+                }
+            } else {
+                _ = await ContactLookup.lookup(
+                    mode: mode, target: normalized, timeout: timeout,
+                    isCancelled: isCancelled, onResult: onRow
+                )
+            }
+            self.finish()
         }
     }
 
@@ -254,7 +379,7 @@ final class SherlockStore: ObservableObject {
         huntTask?.cancel()
     }
 
-    /// Leaves the results screen and returns to the search form (username is kept for editing).
+    /// Leaves the results screen and returns to the search form (target is kept for editing).
     func reset() {
         guard phase != .hunting else { return }
         huntTask?.cancel()
@@ -264,6 +389,7 @@ final class SherlockStore: ObservableObject {
         phase = .idle
         results = []
         totalSites = 0
+        baseSites = 0
         elapsed = 0
         wasCancelled = false
         cancelRequested = false
@@ -277,12 +403,12 @@ final class SherlockStore: ObservableObject {
         results.append(result)
     }
 
-    private func finish(collected: [SiteResult]) {
+    private func finish() {
         ticker?.cancel()
         ticker = nil
         huntTask = nil
         elapsed = Date().timeIntervalSince(startedAt)
-        let cancelled = cancelRequested && collected.count < totalSites
+        let cancelled = cancelRequested && results.count < totalSites
         wasCancelled = cancelled
         cancelRequested = false
         phase = .finished
@@ -294,13 +420,25 @@ final class SherlockStore: ObservableObject {
             total: totalSites,
             elapsed: elapsed,
             date: Date(),
-            cancelled: cancelled
+            cancelled: cancelled,
+            mode: activeMode.rawValue
         )
-        history.removeAll { $0.username.lowercased() == username.lowercased() }
+        history.removeAll {
+            $0.username.lowercased() == username.lowercased() && ($0.mode ?? "username") == activeMode.rawValue
+        }
         history.insert(entry, at: 0)
-        if history.count > 14 { history = Array(history.prefix(14)) }
+        if history.count > 20 { history = Array(history.prefix(20)) }
         persistHistory()
         buildExport()
+    }
+
+    /// Re-run a history entry in the mode it was originally run with.
+    func rerun(_ entry: HistoryEntry) {
+        guard phase != .hunting else { return }
+        if entry.targetMode != .username {
+            inputType = InputType(mode: entry.targetMode)
+        }
+        startHunt(username: entry.username, mode: entry.targetMode)
     }
 
     private func startTicker() {
@@ -312,6 +450,26 @@ final class SherlockStore: ObservableObject {
                 self.elapsed = Date().timeIntervalSince(self.startedAt)
             }
         }
+    }
+
+    // MARK: AI Lawyer helpers
+
+    func attachResearch(label: String, context: String) {
+        let text = context.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        aiResearch.removeAll { $0.label == label }
+        aiResearch.append(AIResearchAttachment(label: label, text: String(text.prefix(9000))))
+        if aiResearch.count > 4 { aiResearch = Array(aiResearch.suffix(4)) }
+    }
+
+    func clearResearch() {
+        aiResearch = []
+    }
+
+    /// Open the app-wide AI Lawyer sheet, optionally attaching live research results first.
+    func openAI(label: String? = nil, context: String? = nil) {
+        if let label, let context { attachResearch(label: label, context: context) }
+        aiSheetVisible = true
     }
 
     // MARK: History
@@ -383,7 +541,8 @@ final class SherlockStore: ObservableObject {
             if ch.isLetter || ch.isNumber || "-_.".contains(ch) { return ch }
             return "_"
         })
-        let name = "sherlock_\(safeUser.isEmpty ? "results" : safeUser).csv"
+        let suffix = activeMode == .username ? "" : "_\(activeMode.rawValue)"
+        let name = "sherlock_\(safeUser.isEmpty ? "results" : safeUser)\(suffix).csv"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         do {
             try makeCSV().write(to: url, atomically: true, encoding: .utf8)
@@ -398,13 +557,14 @@ final class SherlockStore: ObservableObject {
             if a.status.rank != b.status.rank { return a.status.rank < b.status.rank }
             return a.site.localizedCaseInsensitiveCompare(b.site) == .orderedAscending
         }
-        var lines = ["username,site,url,status,response_time_s,http_status,context"]
+        var lines = ["target,mode,site,url,status,response_time_s,http_status,context"]
         for result in ordered {
             let fields: [String] = [
                 username,
+                activeMode.rawValue,
                 result.site,
                 result.url,
-                result.status.label,
+                result.displayLabel,
                 result.queryTime.map { String(format: "%.3f", $0) } ?? "",
                 result.httpStatus.map { String($0) } ?? "",
                 (result.context ?? "").replacingOccurrences(of: "\n", with: " "),
@@ -419,5 +579,18 @@ final class SherlockStore: ObservableObject {
             return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
         }
         return value
+    }
+}
+
+extension InputType {
+    /// Map a target mode back to the picker selection (used when re-running history entries).
+    init(mode: TargetMode) {
+        switch mode {
+        case .username: self = .username
+        case .email: self = .email
+        case .phone: self = .phone
+        case .address: self = .address
+        case .ip: self = .ip
+        }
     }
 }

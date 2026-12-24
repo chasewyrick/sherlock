@@ -3,6 +3,7 @@ import SwiftUI
 /// Shown while a hunt is running: progress, live stats and results streaming in.
 struct HuntingView: View {
     @EnvironmentObject private var store: SherlockStore
+    @State private var selectedResult: SiteResult?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -20,6 +21,9 @@ struct HuntingView: View {
                 .frame(maxWidth: .infinity)
             }
         }
+        .sheet(item: $selectedResult) { result in
+            ResultDetailView(result: result)
+        }
     }
 
     // MARK: Top bar
@@ -31,11 +35,13 @@ struct HuntingView: View {
                 .interpolation(.high)
                 .frame(width: 36, height: 36)
             VStack(alignment: .leading, spacing: 0) {
-                Text("HUNTING")
+                Text(store.isUsernameMode ? "HUNTING" : "LOOKING UP")
                     .font(.system(size: 10.5, weight: .heavy, design: .rounded))
                     .tracking(1.4)
                     .foregroundStyle(Color.gold)
-                Text("@\(store.username)")
+                Text(store.isUsernameMode ? "@\(store.username)" : store.username)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     .font(.system(size: 17, weight: .heavy, design: .rounded))
                     .foregroundStyle(Color.textPrimary)
                     .lineLimit(1)
@@ -83,7 +89,7 @@ struct HuntingView: View {
                     .foregroundStyle(Color.textPrimary)
                     .monospacedDigit()
                     .contentTransition(.numericText())
-                Text("of \(store.totalSites) sites checked")
+                Text(store.isUsernameMode ? "of \(store.totalSites) checks (sites + related)" : "of \(store.totalSites) checks run")
                     .font(.system(size: 14, weight: .semibold, design: .rounded))
                     .foregroundStyle(Color.textMuted)
                 Spacer(minLength: 4)
@@ -114,7 +120,7 @@ struct HuntingView: View {
                 ProgressView()
                     .controlSize(.small)
                     .tint(Color.gold)
-                Text(store.cancelRequested ? "Wrapping up collected results…" : "Probing sites in parallel — found profiles float to the top")
+                Text(store.cancelRequested ? "Wrapping up collected results…" : (store.isUsernameMode ? "Probing sites in parallel — found profiles float to the top" : "Running live lookups in parallel — results stream in as they finish"))
                     .font(.system(size: 12.5, weight: .medium, design: .rounded))
                     .foregroundStyle(Color.textMuted)
                 Spacer(minLength: 0)
@@ -129,9 +135,10 @@ struct HuntingView: View {
     private var statsRow: some View {
         let counts = store.counts
         return HStack(spacing: 10) {
-            StatTile(value: "\(counts.claimed)", caption: "Claimed", tint: .mint)
-            StatTile(value: "\(counts.available)", caption: "Available", tint: .slate)
-            StatTile(value: "\(counts.issues)", caption: "Issues", tint: .amber)
+            StatTile(value: "\(counts.claimed)", caption: store.claimedTitle, tint: .mint)
+            StatTile(value: "\(counts.available)", caption: store.availableTitle, tint: .slate)
+            StatTile(value: "\(counts.issues)", caption: store.issuesTitle, tint: .amber)
+            StatTile(value: "\(counts.total)", caption: store.isUsernameMode ? "Done" : "Checks", tint: .textPrimary, suffix: "/ \(store.totalSites)")
         }
     }
 
@@ -146,7 +153,7 @@ struct HuntingView: View {
                     .foregroundStyle(Color.textMuted)
                 Spacer()
                 if store.counts.claimed > 0 {
-                    Text("\(store.counts.claimed) claimed so far")
+                    Text("\(store.counts.claimed) \(store.isUsernameMode ? "claimed" : "found") so far")
                         .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundStyle(Color.mint)
                 }
@@ -166,7 +173,12 @@ struct HuntingView: View {
             } else {
                 LazyVStack(spacing: 8) {
                     ForEach(store.visibleResults) { result in
-                        ResultRow(result: result)
+                        Button {
+                            selectedResult = result
+                        } label: {
+                            ResultRow(result: result, showContext: !store.isUsernameMode || result.label != nil)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }

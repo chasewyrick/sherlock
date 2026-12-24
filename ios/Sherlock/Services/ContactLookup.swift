@@ -27,6 +27,8 @@ struct LookupEndpoints: Sendable {
     var timeapi = "https://timeapi.io"
     var ipwho = "https://ipwho.is"
     var xposed = "https://api.xposedornot.com/v1/breach-analytics"
+    var github = "https://api.github.com"
+    var keybase = "https://keybase.io/_/api/1.0"
 }
 
 enum ContactLookup {
@@ -574,6 +576,11 @@ enum ContactLookup {
                 await onResult(result)
             }
         }
+        // 11-13. Related people: Gravatar-linked GitHub account + Keybase proofs
+        if !(Task.isCancelled || await isCancelled()) {
+            let related = await RelatedLookup.rows(forEmail: target, timeout: 8, isCancelled: isCancelled, onResult: onResult)
+            collected.append(contentsOf: related)
+        }
         return collected
     }
 
@@ -817,6 +824,16 @@ enum ContactLookup {
         guard await emit(row("Web pages (DuckDuckGo)", .info, label: "Search link",
                              url: "https://duckduckgo.com/?q=%22\(encodedAddress)%22", source: "duckduckgo.com",
                              context: "Search DuckDuckGo for website pages mentioning this address")) else { return rows }
+        // Related people nearby: public GitHub users who list this city/region as their location.
+        if !(Task.isCancelled || await isCancelled()) {
+            let cityText = (address["city"] as? String) ?? (address["town"] as? String) ?? (address["village"] as? String)
+                ?? (address["municipality"] as? String) ?? (address["hamlet"] as? String) ?? ""
+            let stateText = (address["state"] as? String) ?? ""
+            let placeLabel = [cityText, stateText].filter { !$0.isEmpty }.joined(separator: ", ")
+            let relatedRows = await RelatedLookup.githubUsersNear(locationLabel: placeLabel, timeout: 8,
+                                                                 isCancelled: isCancelled, onResult: onResult)
+            rows.append(contentsOf: relatedRows)
+        }
         _ = matchCount
         return rows
     }

@@ -1,10 +1,11 @@
 import SwiftUI
 import UIKit
 
-/// Finished (or cancelled) hunt: summary, filters and the full result list.
+/// Finished (or cancelled) hunt or lookup: summary, filters and the full result list.
 struct ResultsView: View {
     @EnvironmentObject private var store: SherlockStore
     @State private var copied = false
+    @State private var selectedResult: SiteResult?
 
     var body: some View {
         ScrollView {
@@ -24,16 +25,25 @@ struct ResultsView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             bottomBar
         }
+        .sheet(item: $selectedResult) { result in
+            ResultDetailView(result: result)
+        }
     }
 
     // MARK: Header
 
     private var summaryLine: String {
         let counts = store.counts
-        if store.wasCancelled {
-            return "Cancelled after \(store.results.count) of \(store.totalSites) sites · \(durationText(store.elapsed))"
+        if store.isUsernameMode {
+            if store.wasCancelled {
+                return "Cancelled after \(store.results.count) of \(store.totalSites) checks · \(durationText(store.elapsed))"
+            }
+            return "\(counts.claimed) claimed across \(store.baseSites) sites (+ related people) · \(durationText(store.elapsed))"
         }
-        return "\(counts.claimed) claimed across \(store.totalSites) sites · \(durationText(store.elapsed))"
+        if store.wasCancelled {
+            return "Cancelled after \(store.results.count) of \(store.totalSites) checks · \(durationText(store.elapsed))"
+        }
+        return "\(counts.claimed) found · \(counts.available) not found · \(store.infoCount) info · \(store.totalSites) checks · \(durationText(store.elapsed))"
     }
 
     private var header: some View {
@@ -53,16 +63,24 @@ struct ResultsView: View {
                             .padding(.vertical, 2)
                             .background(Capsule().fill(Color.ember.opacity(0.14)))
                     }
+                    if !store.isUsernameMode {
+                        Label(store.modeTitle, systemImage: store.modeIcon)
+                            .font(.system(size: 9.5, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Color(hex: 0xBFDBFE))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color(hex: 0x60A5FA).opacity(0.16)))
+                    }
                 }
                 Text(store.username)
-                    .font(.system(size: 30, weight: .heavy, design: .rounded))
+                    .font(.system(size: 29, weight: .heavy, design: .rounded))
                     .foregroundStyle(Color.textPrimary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(0.55)
                 Text(summaryLine)
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
                     .foregroundStyle(Color.textMuted)
-                    .lineLimit(1)
+                    .lineLimit(2)
                     .minimumScaleFactor(0.8)
             }
             Spacer(minLength: 6)
@@ -71,7 +89,7 @@ struct ResultsView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "plus")
-                    Text("New hunt")
+                    Text("New")
                 }
                 .font(.system(size: 13.5, weight: .heavy, design: .rounded))
                 .foregroundStyle(Color.inkOnGold)
@@ -88,6 +106,7 @@ struct ResultsView: View {
                 )
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("New search")
         }
         .padding(.top, 4)
     }
@@ -100,10 +119,10 @@ struct ResultsView: View {
             columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
             spacing: 10
         ) {
-            StatTile(value: "\(counts.claimed)", caption: "Claimed", tint: .mint)
-            StatTile(value: "\(counts.available)", caption: "Available", tint: .slate)
-            StatTile(value: "\(counts.issues)", caption: "Unknown / blocked", tint: .amber)
-            StatTile(value: "\(counts.total)", caption: "Sites checked", tint: .textPrimary, suffix: "/ \(store.totalSites)")
+            StatTile(value: "\(counts.claimed)", caption: store.claimedTitle, tint: .mint)
+            StatTile(value: "\(counts.available)", caption: store.availableTitle, tint: .slate)
+            StatTile(value: "\(counts.issues)", caption: store.issuesTitle, tint: .amber)
+            StatTile(value: "\(counts.total)", caption: store.totalTitle, tint: .textPrimary, suffix: "/ \(store.totalSites)")
         }
     }
 
@@ -114,7 +133,7 @@ struct ResultsView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(ResultFilter.allCases) { item in
-                        FilterChip(title: item.title, count: count(for: item), isSelected: store.filter == item) {
+                        FilterChip(title: store.filterTitle(item), count: count(for: item), isSelected: store.filter == item) {
                             withAnimation(.easeInOut(duration: 0.15)) {
                                 store.filter = item
                             }
@@ -130,9 +149,9 @@ struct ResultsView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color.textFaint)
                 TextField(
-                    "Filter sites",
+                    store.isUsernameMode ? "Filter sites or details" : "Filter checks or details",
                     text: $store.searchText,
-                    prompt: Text("Filter sites").foregroundColor(Color.textFaint)
+                    prompt: Text(store.isUsernameMode ? "Filter sites or details" : "Filter checks or details").foregroundColor(Color.textFaint)
                 )
                 .font(.system(size: 14, weight: .medium, design: .rounded))
                 .foregroundStyle(Color.textPrimary)
@@ -189,8 +208,18 @@ struct ResultsView: View {
             } else {
                 LazyVStack(spacing: 8) {
                     ForEach(rows) { result in
-                        ResultRow(result: result)
+                        Button {
+                            selectedResult = result
+                        } label: {
+                            ResultRow(result: result, showContext: !store.isUsernameMode || result.label != nil)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Shows full details and a live page preview")
                     }
+                    Text(store.isUsernameMode ? "Tap any row for full details and a live page preview." : "Tap any row for full details, its link and a live page preview.")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(Color.textFaint)
+                        .padding(.top, 4)
                 }
             }
         }
@@ -206,11 +235,14 @@ struct ResultsView: View {
     private var emptyMessage: String {
         if store.results.isEmpty {
             if store.wasCancelled {
-                return "Hunt cancelled before any site answered. Try again when you're ready."
+                return "Cancelled before any checks answered. Try again when you're ready."
             }
-            return "No site answered in this hunt. Check your connection and try again with a longer timeout."
+            if store.isUsernameMode {
+                return "No site answered in this hunt. Check your connection and try again with a longer timeout."
+            }
+            return "No lookup checks answered. Check your connection and try again with a longer timeout."
         }
-        return "No sites match the current filter."
+        return "Nothing matches the current filter."
     }
 
     // MARK: Bottom bar
@@ -243,7 +275,6 @@ struct ResultsView: View {
                     exportLabel(active: true)
                 }
             } else {
-                // Keep the bar balanced when there is nothing to export yet.
                 exportLabel(active: false)
             }
         }

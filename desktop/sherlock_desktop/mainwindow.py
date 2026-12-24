@@ -524,9 +524,13 @@ class MainWindow(QMainWindow):
     def _build_navigation(self) -> None:
         self.nav_buttons: dict[str, QPushButton] = {}
         entries = [
-            ("lookup", "🔎  Lookup"),
+            ("lookup", "🔎 Lookup"),
             ("offenders", "Offenders"),
-            ("property", "Property & Utilities"),
+            ("courts", "Courts"),
+            ("property", "Property"),
+            ("deeds", "Deeds"),
+            ("burn", "Burn Permits"),
+            ("updates", "Law Updates"),
             ("imei", "IMEI"),
             ("legal", "Laws & AI"),
             ("radio", "Radio Scanner"),
@@ -559,6 +563,10 @@ class MainWindow(QMainWindow):
         self.tool_pages = create_tool_pages()
         for key, page in self.tool_pages.items():
             self.pages.addWidget(page)
+            try:
+                page.ai_requested.connect(self._open_ai_with_research)
+            except (AttributeError, TypeError):
+                pass
 
     def _select_page(self, key: str) -> None:
         if key != "lookup" and key not in self.tool_pages:
@@ -571,7 +579,11 @@ class MainWindow(QMainWindow):
         titles = {
             "lookup": "OSINT Lookup, Public Records, Property, IMEI, Laws & Live Scanner",
             "offenders": "Offenders & Criminal Records",
+            "courts": "Court Cases — Case Number & Name Search",
             "property": "Property & Utilities",
+            "deeds": "Register of Deeds — Living Wills & Documents",
+            "burn": "Burn Permits — N.C. Forest Service",
+            "updates": "Law Updates — Guns, Driving & More",
             "imei": "IMEI & Device Lookup",
             "legal": "Laws & AI Lawyer",
             "radio": "Live Scanner — Police, Fire & EMS",
@@ -588,6 +600,13 @@ class MainWindow(QMainWindow):
         page = self.tool_pages.get("legal")
         if page is not None and hasattr(page, "show_ai_tab"):
             page.show_ai_tab()
+
+    def _open_ai_with_research(self, label_text: str, context: str) -> None:
+        """Open the AI Lawyer tab with live research results attached as context."""
+        self._select_page("legal")
+        page = self.tool_pages.get("legal")
+        if page is not None and hasattr(page, "attach_research"):
+            page.attach_research(label_text, context, switch=True)
 
     # ------------------------------------------------------- window chrome
     def showEvent(self, event):  # noqa: N802

@@ -4,18 +4,64 @@ struct HomeView: View {
     @EnvironmentObject private var store: SherlockStore
     @State private var showSettings = false
     @State private var showSitePicker = false
-    @FocusState private var usernameFocused: Bool
+    @FocusState private var targetFocused: Bool
 
-    private var trimmedUsername: String {
+    private var trimmedTarget: String {
         store.username.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var mode: TargetMode { store.pickupMode }
+
+    private var placeholderText: String {
+        switch mode {
+        case .username: return "Enter a username"
+        case .email: return "Enter an email address"
+        case .phone: return "Enter a phone number"
+        case .address: return "Enter a street address or 'lat, lon'"
+        case .ip: return "Enter an IPv4 or IPv6 address"
+        }
+    }
+
+    private var fieldKeyboard: UIKeyboardType {
+        switch mode {
+        case .email: return .emailAddress
+        case .phone: return .phonePad
+        case .ip: return .numbersAndPunctuation
+        default: return .asciiCapable
+        }
+    }
+
+    private var historyLimit: Int { 8 }
+
     var body: some View {
         ScrollView {
-            VStack(spacing: 20) {
+            VStack(spacing: 18) {
                 BrandHeader {
-                    IconButton(systemName: "gearshape.fill") { showSettings = true }
-                        .accessibilityLabel("Settings")
+                    HStack(spacing: 8) {
+                        Button {
+                            store.openAI()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image("Lawyer")
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .frame(width: 28, height: 28)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                Text("AI Lawyer")
+                                    .font(.system(size: 12.5, weight: .heavy, design: .rounded))
+                                    .foregroundStyle(Color.textPrimary)
+                            }
+                            .padding(.leading, 4)
+                            .padding(.trailing, 10)
+                            .frame(height: 38)
+                            .background(Capsule().fill(Color.surface))
+                            .overlay(Capsule().stroke(Color.gold.opacity(0.55), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Open AI Lawyer")
+                        IconButton(systemName: "gearshape.fill") { showSettings = true }
+                            .accessibilityLabel("Settings")
+                    }
                 }
 
                 hero
@@ -35,11 +81,10 @@ struct HomeView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .onAppear {
-            // Returning to the search screen after a hunt: let the user type right away.
             if store.username.isEmpty {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                     if store.phase == .idle && store.username.isEmpty {
-                        usernameFocused = true
+                        targetFocused = true
                     }
                 }
             }
@@ -59,23 +104,23 @@ struct HomeView: View {
             Image("BrandMark")
                 .resizable()
                 .interpolation(.high)
-                .frame(width: 100, height: 100)
+                .frame(width: 92, height: 92)
                 .shadow(color: Color.gold.opacity(0.28), radius: 22, x: 0, y: 10)
                 .padding(.top, 2)
 
-            Text("Find every account\nbehind a username.")
-                .font(.system(size: 29, weight: .heavy, design: .rounded))
+            Text("Find accounts, contacts,\nplaces & records.")
+                .font(.system(size: 28, weight: .heavy, design: .rounded))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Color.textPrimary)
                 .lineSpacing(2)
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)
 
-            Text("Sherlock checks one username across hundreds of sites in seconds and streams back every profile it finds.")
-                .font(.system(size: 14, weight: .regular, design: .rounded))
+            Text("Hunt a username across hundreds of sites or run live lookups for an email, phone, address or IP. Public records, property, deeds, courts, laws, burn permits and live radio live in the other tabs.")
+                .font(.system(size: 13.5, weight: .regular, design: .rounded))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Color.textMuted)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 4)
         }
         .padding(.top, 2)
     }
@@ -83,23 +128,61 @@ struct HomeView: View {
     // MARK: Search card
 
     private var searchCard: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 13) {
+            HStack(spacing: 8) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.gold)
+                Text("Look up as")
+                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.textSoft)
+                Spacer(minLength: 6)
+                Menu {
+                    ForEach(InputType.allCases) { type in
+                        Button {
+                            store.inputType = type
+                        } label: {
+                            Label("\(type.title)\(type == .auto ? (detectedHint.isEmpty ? "" : " · \(detectedHint)") : "")", systemImage: symbol(for: type))
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: mode.symbol)
+                            .font(.system(size: 12, weight: .bold))
+                        Text(store.inputType.title)
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(Color.textMuted)
+                    }
+                    .foregroundStyle(Color.gold)
+                    .padding(.horizontal, 12)
+                    .frame(height: 34)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.gold.opacity(0.10)))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.gold.opacity(0.40), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Look up as \(store.inputType.title)")
+            }
+            .padding(.horizontal, 2)
+
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
+                Image(systemName: mode.symbol)
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Color.gold)
+                    .frame(width: 22)
                 TextField(
-                    "Enter a username",
+                    placeholderText,
                     text: $store.username,
-                    prompt: Text("Enter a username").foregroundColor(Color.textFaint)
+                    prompt: Text(placeholderText).foregroundColor(Color.textFaint)
                 )
-                .font(.system(size: 17, weight: .semibold, design: .rounded))
+                .font(.system(size: 16.5, weight: .semibold, design: .rounded))
                 .foregroundStyle(Color.textPrimary)
-                .textInputAutocapitalization(.never)
+                .textInputAutocapitalization(mode == .username || mode == .email || mode == .ip ? .never : .words)
                 .autocorrectionDisabled()
-                .keyboardType(.asciiCapable)
+                .keyboardType(fieldKeyboard)
                 .submitLabel(.search)
-                .focused($usernameFocused)
+                .focused($targetFocused)
                 .onSubmit { start() }
                 if !store.username.isEmpty {
                     Button {
@@ -110,7 +193,7 @@ struct HomeView: View {
                             .foregroundStyle(Color.textFaint)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Clear username")
+                    .accessibilityLabel("Clear target")
                 }
             }
             .padding(.horizontal, 14)
@@ -118,13 +201,13 @@ struct HomeView: View {
             .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.inkDeep))
             .overlay(
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .stroke(usernameFocused ? Color.gold : Color.strokeStrong, lineWidth: 1)
+                    .stroke(targetFocused ? Color.gold : Color.strokeStrong, lineWidth: 1)
             )
 
             Button(action: start) {
                 HStack(spacing: 8) {
-                    Image(systemName: "scope")
-                    Text("Hunt")
+                    Image(systemName: mode == .username ? "scope" : "magnifyingglass")
+                    Text(mode == .username ? "Hunt" : "Look up")
                         .font(.system(size: 17, weight: .heavy, design: .rounded))
                 }
                 .foregroundStyle(Color.inkOnGold)
@@ -138,11 +221,11 @@ struct HomeView: View {
                     )
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-                .shadow(color: Color.gold.opacity(trimmedUsername.isEmpty ? 0 : 0.25), radius: 14, x: 0, y: 6)
+                .shadow(color: Color.gold.opacity(trimmedTarget.isEmpty ? 0 : 0.25), radius: 14, x: 0, y: 6)
             }
             .buttonStyle(.plain)
-            .disabled(trimmedUsername.isEmpty)
-            .opacity(trimmedUsername.isEmpty ? 0.5 : 1)
+            .disabled(trimmedTarget.isEmpty)
+            .opacity(trimmedTarget.isEmpty ? 0.5 : 1)
 
             Rectangle().fill(Color.stroke).frame(height: 1)
 
@@ -152,42 +235,95 @@ struct HomeView: View {
         .card()
     }
 
+    private func symbol(for type: InputType) -> String {
+        switch type {
+        case .auto: return "wand.and.stars"
+        case .username: return "at"
+        case .email: return "envelope"
+        case .phone: return "phone"
+        case .address: return "mappin.and.ellipse"
+        case .ip: return "network"
+        }
+    }
+
+    /// Short hint shown next to "Auto detect" in the menu when the current text already resolves to a type.
+    private var detectedHint: String {
+        let text = trimmedTarget
+        guard !text.isEmpty else { return "" }
+        switch TargetResolver.resolve(text, input: .auto) {
+        case .username: return "username"
+        case .email: return "email"
+        case .phone: return "phone"
+        case .address: return "address"
+        case .ip: return "IP"
+        }
+    }
+
     private var options: some View {
         VStack(spacing: 13) {
-            HStack(spacing: 10) {
-                optionLabel("globe", "Sites")
-                Spacer(minLength: 8)
-                Picker("Sites", selection: $store.scope) {
-                    ForEach(SiteScope.allCases) { scope in
-                        Text(scope.title).tag(scope)
+            if mode == .username {
+                HStack(spacing: 10) {
+                    optionLabel("globe", "Sites")
+                    Spacer(minLength: 8)
+                    Picker("Sites", selection: $store.scope) {
+                        ForEach(SiteScope.allCases) { scope in
+                            Text(scope.title).tag(scope)
+                        }
                     }
+                    .pickerStyle(.segmented)
+                    .frame(width: 204)
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 204)
+
+                if store.scope == .custom {
+                    Button {
+                        showSitePicker = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checklist")
+                            Text(store.customSites.isEmpty ? "Choose sites" : "\(store.customSites.count) sites selected — edit")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold))
+                        }
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.gold)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 11)
+                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.gold.opacity(0.10)))
+                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.gold.opacity(0.35), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Toggle(isOn: $store.includeNSFW) {
+                    optionLabel("eye.slash", "Include NSFW sites")
+                }
+                .tint(Color.gold)
+            } else {
+                HStack(alignment: .top, spacing: 9) {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Color.gold)
+                        .padding(.top, 3)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Live \(store.modeTitle.lowercased())")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.textPrimary)
+                        Text(store.plannedSummary)
+                            .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(Color.textMuted)
+                        Text("Real-time public data sources — no site scope needed.")
+                            .font(.system(size: 11.5, weight: .regular, design: .rounded))
+                            .foregroundStyle(Color.textFaint)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(11)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.gold.opacity(0.07)))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.gold.opacity(0.25), lineWidth: 1))
             }
 
-            if store.scope == .custom {
-                Button {
-                    showSitePicker = true
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checklist")
-                        Text(store.customSites.isEmpty ? "Choose sites" : "\(store.customSites.count) sites selected — edit")
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold))
-                    }
-                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.gold)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 11)
-                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.gold.opacity(0.10)))
-                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.gold.opacity(0.35), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-            }
-
             HStack(spacing: 10) {
-                optionLabel("timer", "Timeout per site")
+                optionLabel("timer", "Timeout per \(mode == .username ? "site" : "check")")
                 Spacer(minLength: 8)
                 Stepper(value: $store.timeout, in: 5...180, step: 5) {
                     Text("\(store.timeout) s")
@@ -199,18 +335,13 @@ struct HomeView: View {
                 .fixedSize()
             }
 
-            Toggle(isOn: $store.includeNSFW) {
-                optionLabel("eye.slash", "Include NSFW sites")
-            }
-            .tint(Color.gold)
-
             HStack(spacing: 6) {
-                Image(systemName: store.activeSiteCount == 0 ? "exclamationmark.triangle.fill" : "bolt.fill")
+                Image(systemName: summaryWarning ? "exclamationmark.triangle.fill" : (mode == .username ? "bolt.fill" : "checkmark.shield.fill"))
                     .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(store.activeSiteCount == 0 ? Color.ember : Color.gold)
+                    .foregroundStyle(summaryWarning ? Color.ember : Color.gold)
                 Text(summaryText)
                     .font(.system(size: 12.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(store.activeSiteCount == 0 ? Color.ember : Color.textMuted)
+                    .foregroundStyle(summaryWarning ? Color.ember : Color.textMuted)
                 Spacer(minLength: 0)
             }
         }
@@ -228,20 +359,30 @@ struct HomeView: View {
         }
     }
 
-    private var summaryText: String {
-        let count = store.activeSiteCount
-        if count == 0 {
-            return store.scope == .custom ? "No sites selected yet — pick some to start" : "No sites available"
-        }
-        return "\(count) site\(count == 1 ? "" : "s") will be checked in parallel"
+    private var summaryWarning: Bool {
+        mode == .username && store.activeSiteCount == 0
     }
 
-    // MARK: Recent hunts
+    private var summaryText: String {
+        let mode = pickupMode
+        if mode == .username {
+            let count = store.activeSiteCount
+            if count == 0 {
+                return store.scope == .custom ? "No sites selected yet — pick some to start" : "No sites available"
+            }
+            return "\(count) site\(count == 1 ? "" : "s") + \(RelatedLookup.usernameCheckCount) related-people checks will run in parallel"
+        }
+        return store.plannedSummary
+    }
+
+    private var pickupMode: TargetMode { store.pickupMode }
+
+    // MARK: Recent hunts / lookups
 
     private var recentCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("RECENT HUNTS")
+                Text("RECENT HUNTS & LOOKUPS")
                     .font(.system(size: 10.5, weight: .bold, design: .rounded))
                     .tracking(1.4)
                     .foregroundStyle(Color.textMuted)
@@ -255,15 +396,19 @@ struct HomeView: View {
                 columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
                 spacing: 10
             ) {
-                ForEach(Array(store.history.prefix(6))) { entry in
+                ForEach(Array(store.history.prefix(historyLimit))) { entry in
+                    let entryMode = entry.targetMode
                     Button {
-                        usernameFocused = false
-                        store.startHunt(username: entry.username)
+                        targetFocused = false
+                        store.rerun(entry)
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
+                                Image(systemName: entryMode.symbol)
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundStyle(Color.gold)
                                 Text(entry.username)
-                                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
                                     .foregroundStyle(Color.textPrimary)
                                     .lineLimit(1)
                                 Spacer(minLength: 0)
@@ -272,13 +417,20 @@ struct HomeView: View {
                                     .foregroundStyle(Color.textFaint)
                             }
                             HStack(spacing: 5) {
-                                Text(entry.claimed > 0 ? "\(entry.claimed) claimed" : "none claimed")
+                                Text(entry.claimed > 0 ? "\(entry.claimed) \(entryMode == .username ? "claimed" : "found")" : (entryMode == .username ? "none claimed" : "none found"))
                                     .font(.system(size: 11.5, weight: .bold, design: .rounded))
                                     .foregroundStyle(entry.claimed > 0 ? Color.mint : Color.textMuted)
                                 Text("· \(entry.relativeText)")
                                     .font(.system(size: 11.5, weight: .medium, design: .rounded))
                                     .foregroundStyle(Color.textFaint)
                                     .lineLimit(1)
+                                Spacer(minLength: 0)
+                                Text(entryMode == .username ? "username" : entryMode.title.lowercased())
+                                    .font(.system(size: 9.5, weight: .heavy, design: .rounded))
+                                    .foregroundStyle(Color.gold)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(Color.gold.opacity(0.12)))
                             }
                         }
                         .padding(12)
@@ -294,7 +446,7 @@ struct HomeView: View {
     }
 
     private var disclaimer: some View {
-        Text("Sherlock only looks up publicly visible profile pages. Use it responsibly and respect each site's terms of service.")
+        Text("Sherlock looks up publicly visible pages and public records only. Use it responsibly and respect each site's terms of service. Public records can lag — verify with the official source.")
             .font(.system(size: 11, weight: .regular, design: .rounded))
             .multilineTextAlignment(.center)
             .foregroundStyle(Color.textFaint)
@@ -302,7 +454,7 @@ struct HomeView: View {
     }
 
     private func start() {
-        usernameFocused = false
+        targetFocused = false
         store.startHunt()
     }
 }

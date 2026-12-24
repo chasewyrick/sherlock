@@ -4,6 +4,7 @@ struct SettingsView: View {
     @EnvironmentObject private var store: SherlockStore
     @Environment(\.dismiss) private var dismiss
     @State private var updateMessage: String?
+    var showsDone: Bool = true
 
     var body: some View {
         NavigationStack {
@@ -101,6 +102,9 @@ struct SettingsView: View {
                         Text("“Claimed” means a site answered as if the profile exists — always double-check manually. “Unknown” and “Blocked” results are inconclusive, not proof of absence. Use Sherlock responsibly and respect each site's terms of service.")
                             .font(.system(size: 13, weight: .regular, design: .rounded))
                             .foregroundStyle(Color.textMuted)
+                        Text("Lookups (email, phone, address, IP) run live checks and show per-row labels such as Found, Not found, Info, Exposed, Disposable or Rate limited. Related-people rows come from public GitHub and Keybase data. Public records, property, deeds, courts, burn permits and law updates are fetched live from official or open sources; always verify with the official source.")
+                            .font(.system(size: 13, weight: .regular, design: .rounded))
+                            .foregroundStyle(Color.textMuted)
                     }
                     .padding(.vertical, 4)
                 } header: {
@@ -113,10 +117,12 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.gold)
+                if showsDone {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.gold)
+                    }
                 }
             }
         }

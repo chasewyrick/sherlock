@@ -105,13 +105,15 @@ extension View {
 struct StatusPill: View {
     let status: QueryStatus
     var compact: Bool = false
+    /// Optional per-row label override (lookup rows use "Found", "Not found", "Info", "Exposed", ...).
+    var labelText: String? = nil
 
     var body: some View {
         HStack(spacing: 5) {
             Circle()
                 .fill(status.foreground)
                 .frame(width: compact ? 5 : 6, height: compact ? 5 : 6)
-            Text(status.label)
+            Text(labelText ?? status.label)
                 .font(.system(size: compact ? 11 : 12, weight: .bold, design: .rounded))
                 .foregroundStyle(status.foreground)
                 .lineLimit(1)
@@ -210,7 +212,7 @@ struct BrandHeader<Accessory: View>: View {
                     .font(.system(size: 18, weight: .black, design: .rounded))
                     .tracking(3.0)
                     .foregroundStyle(Color.textPrimary)
-                Text("Username intelligence")
+                Text("OSINT & public records")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(Color.textMuted)
             }

@@ -383,9 +383,9 @@ QPushButton#nav {{
     background-color: transparent;
     border: 1px solid transparent;
     border-radius: 8px;
-    padding: 7px 13px;
+    padding: 6px 9px;
     color: {MUTED};
-    font-size: 9.5pt;
+    font-size: 9pt;
     font-weight: 700;
 }}
 QPushButton#nav:hover {{ background-color: {SURFACE}; color: {TEXT}; }}

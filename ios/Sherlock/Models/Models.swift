@@ -345,9 +345,9 @@ enum TargetMode: String, Codable, CaseIterable, Identifiable, Sendable {
     var checkCount: Int? {
         switch self {
         case .username: return nil
-        case .email: return 10
+        case .email: return 13
         case .phone: return 5
-        case .address: return 6
+        case .address: return 7
         case .ip: return 6
         }
     }

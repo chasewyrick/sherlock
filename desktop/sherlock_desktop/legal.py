@@ -400,8 +400,10 @@ def build_legal_messages(question: str, context: str = "", history: Optional[lis
     """Assemble the system prompt, optional retrieved-law context, history, and question."""
     system = LEGAL_SYSTEM_PROMPT
     if context.strip():
-        system += ("\n\nLive law-search results retrieved by the app (official eCFR / Federal Register data). "
-                   "Use them when relevant and cite them; they may not fully answer the question:\n" + context.strip()[:6000])
+        system += ("\n\nLive research retrieved by the app from official and local public sources (for example eCFR / Federal Register law search, "
+                   "Register of Deeds recorded-document indexes, NC appellate dockets, CourtListener case law, NC offender/criminal records, property/tax "
+                   "records or a live law-update feed). Use it when relevant, cite the record dates, docket/book-page numbers and sources it shows, say plainly "
+                   "when the records do not show something, and NEVER invent records or facts that are not in it. Research data:\n" + context.strip()[:14000])
     msgs: list[dict] = [{"role": "system", "content": system}]
     for item in (history or [])[-8:]:
         role = item.get("role")

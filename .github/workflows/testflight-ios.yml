@@ -69,6 +69,12 @@ jobs:
           xcrun swiftc -O -o ios/build/engine_selftest \
             ios/Sherlock/Models/Models.swift \
             ios/Sherlock/Services/SherlockEngine.swift \
+            ios/Sherlock/Services/ContactLookup.swift \
+            ios/Sherlock/Services/RelatedLookup.swift \
+            ios/Sherlock/Services/LegalService.swift \
+            ios/Sherlock/Services/RadioCatalog.swift \
+            ios/Sherlock/Services/PublicRecords.swift \
+            ios/Sherlock/Services/PublicRecords2.swift \
             ios/scripts/EngineSelftest.swift
           ./ios/build/engine_selftest
 

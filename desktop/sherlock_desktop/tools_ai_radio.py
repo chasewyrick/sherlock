@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import legal, resources, scanner, theme
+from . import courts, deeds, lawupdates, legal, offenders, property_lookup, resources, scanner, theme
 from .tools_ui import (
     FnWorker,
     RowBrowser,
@@ -182,6 +182,8 @@ class LegalPage(ToolPage):
         self._ai_worker: Optional[AiWorker] = None
         self._last_backend = ""
         self._status_checked = False
+        self._research: list[tuple[str, str]] = []
+        self._research_busy = False
         self._render_timer = QTimer(self)
         self._render_timer.setSingleShot(True)
         self._render_timer.timeout.connect(self._render_chat)
@@ -268,7 +270,7 @@ class LegalPage(ToolPage):
         self.open_hit_btn = button("Open official source", "ghostAccent", "Open the selected result's official page")
         self.open_hit_btn.setEnabled(False)
         self.open_hit_btn.clicked.connect(self._open_hit)
-        self.ask_ai_btn = button("⚖ Ask AI Lawyer about this", "searchAsk", "Switch to the AI Lawyer tab and ask it to explain these search results")
+        self.ask_ai_btn = button("Ask AI Lawyer about this", "searchAsk", "Switch to the AI Lawyer tab and ask it to explain these search results")
         self.ask_ai_btn.setObjectName("ghostAccent")
         self.ask_ai_btn.clicked.connect(self._ask_about_hits)
         hb.addWidget(self.open_hit_btn)
@@ -440,6 +442,43 @@ class LegalPage(ToolPage):
         hb.addWidget(self.ai_clear_btn)
         tl.addWidget(top)
 
+        # ---- live research tools (ground the AI in local public records)
+        research = card("subtle")
+        rb = QVBoxLayout(research)
+        rb.setContentsMargins(10, 8, 10, 8)
+        rb.setSpacing(6)
+        rr = QHBoxLayout()
+        rr.setSpacing(7)
+        rr.addWidget(label("LIVE RESEARCH", 8, QFont.Weight.Bold, theme.MUTED))
+        self.research_source = QComboBox()
+        self.research_source.setFixedHeight(32)
+        for r_text, r_key in (
+            ("Register of Deeds — living wills & records", "deeds"),
+            ("Court cases — NC + federal", "courts"),
+            ("Offenders & criminal records (NC)", "offenders"),
+            ("Property, taxes & utilities (NC)", "property"),
+            ("Law updates — guns, driving & more", "updates"),
+        ):
+            self.research_source.addItem(r_text, r_key)
+        self.research_source.setMinimumWidth(250)
+        self.research_source.setToolTip("Pick a local/official source to pull live results from before asking the AI")
+        rr.addWidget(self.research_source)
+        self.research_query = QLineEdit()
+        self.research_query.setPlaceholderText("Name, case number, address or keyword (e.g. Smith, John)")
+        self.research_query.setFixedHeight(32)
+        self.research_query.returnPressed.connect(self._attach_from_inputs)
+        rr.addWidget(self.research_query, 1)
+        self.research_btn = button("Attach live results", "ghostAccent", "Fetch live results from the selected local source and attach them to the AI's context")
+        self.research_btn.clicked.connect(self._attach_from_inputs)
+        rr.addWidget(self.research_btn)
+        self.research_clear_btn = button("Clear research", "ghost", "Remove attached research")
+        self.research_clear_btn.clicked.connect(self._clear_research)
+        rr.addWidget(self.research_clear_btn)
+        rb.addLayout(rr)
+        self.research_label = label(self._research_default_text(), 8.4, color=theme.MUTED, wrap=True)
+        rb.addWidget(self.research_label)
+        tl.addWidget(research)
+
         self.chat_view = QTextBrowser()
         self.chat_view.setOpenExternalLinks(True)
         self.chat_view.setMinimumHeight(220)
@@ -556,6 +595,7 @@ class LegalPage(ToolPage):
         return "".join(out)
 
     def _render_chat(self) -> None:
+        attach = self._attachments_html()
         if not self._chat:
             pm = _lawyer_pixmap(64)
             img = ""
@@ -575,9 +615,9 @@ class LegalPage(ToolPage):
                 "<p style='color:#8A96AC;'>Pick a quick question below or type your own. Answers are general legal information, not legal advice.</p>"
                 "</div>"
             )
-            self.chat_view.setHtml(body)
+            self.chat_view.setHtml(body.replace("</div>", attach + "</div>", 1) if attach else body)
             return
-        blocks = []
+        blocks = [attach] if attach else []
         for msg in self._chat:
             if msg["role"] == "user":
                 blocks.append(
@@ -593,7 +633,7 @@ class LegalPage(ToolPage):
                     body = "<i style='color:#8A96AC;'>Thinking…</i>"
                 blocks.append(
                     "<div style='margin:10px 90px 10px 0; padding:8px 12px; background-color:#0E1525;'>"
-                    "<span style='color:#60A5FA; font-weight:700;'>⚖ AI Lawyer</span><br>"
+                    "<span style='color:#60A5FA; font-weight:700;'>AI Lawyer</span><br>"
                     f"<span style='color:#C3CCDC;'>{body}</span></div>"
                 )
         self.chat_view.setHtml("<div style='padding:6px;'>" + "".join(blocks) + "</div>")
@@ -615,7 +655,7 @@ class LegalPage(ToolPage):
             self.question_edit.clear()
         settings = legal.load_ai_settings()
         try:
-            messages = legal.build_legal_messages(q, "", history)
+            messages = legal.build_legal_messages(q, self._research_context(), history)
         except Exception as exc:  # defensive
             self._chat[-1]["content"] = f"Could not prepare the question: {exc}"
             self._render_chat()
@@ -689,8 +729,189 @@ class LegalPage(ToolPage):
         if self._ai_worker is not None:
             return
         self._chat = []
+        self._research = []
+        self._update_research_label()
         self._render_chat()
         self.question_edit.setFocus()
+
+    # ------------------------------------------------- live research tools
+    def _research_default_text(self) -> str:
+        return ("No research attached — the AI answers from general legal knowledge. Attach live results above "
+                "(or use the “ Ask AI Lawyer” button on the Deeds, Courts, Offenders, Property and Law Updates pages) "
+                "so its answer is grounded in real local records.")
+
+    def _research_context(self) -> str:
+        return "\n\n".join(f"[{lbl}]\n{txt}" for lbl, txt in self._research)
+
+    def _update_research_label(self) -> None:
+        if self._research:
+            names = " · ".join(lbl for lbl, _ in self._research)
+            self.research_label.setText("Attached live research: " + names + " — the AI will use these results for your next answers. Press “Clear research” to remove them.")
+            self.research_label.setStyleSheet("color: #BFDBFE; background: transparent;")
+        else:
+            self.research_label.setText(self._research_default_text())
+            self.research_label.setStyleSheet(f"color: {theme.MUTED}; background: transparent;")
+
+    def _attachments_html(self) -> str:
+        if not self._research:
+            return ""
+        rows = "".join(f"<div style='margin-top:3px;'>📎 {esc(lbl)}</div>" for lbl, _ in self._research)
+        return ("<div style='margin:4px 0 8px 0; padding:8px 10px; background-color:#12243D; border:1px solid #2B4C7E; color:#BFDBFE;'>"
+                f"<b>Live research attached ({len(self._research)})</b>{rows}"
+                "<div style='color:#8A96AC; margin-top:3px;'>Answers below are grounded in this research. Use “Clear research” to remove it.</div></div>")
+
+    def attach_research(self, label_text: str, context: str, switch: bool = True) -> None:
+        """Attach live research results (label + text) for the next AI questions."""
+        if not (context or "").strip():
+            return
+        label_clean = re.sub(r"\s+", " ", str(label_text or "Live research")).strip()[:160]
+        ctx = str(context).strip()
+        if len(ctx) > 9000:
+            ctx = ctx[:8999].rstrip() + "…"
+        self._research = [(l, c) for l, c in self._research if l != label_clean]
+        self._research.append((label_clean, ctx))
+        self._research = self._research[-4:]
+        self._update_research_label()
+        if switch:
+            self.tabs.setCurrentIndex(1)
+            self._refresh_ai_status()
+            self.question_edit.setFocus()
+        self._render_chat()
+
+    def _clear_research(self) -> None:
+        self._research = []
+        self._update_research_label()
+        self._render_chat()
+
+    def _attach_from_inputs(self) -> None:
+        if self._research_busy:
+            return
+        src = self.research_source.currentData() or "deeds"
+        q = self.research_query.text().strip()
+        if not q and src != "updates":
+            self.research_label.setText("Enter a name / case number / address / keyword to research (e.g. “Smith, John”) first.")
+            self.research_label.setStyleSheet("color: #F5B942; background: transparent;")
+            return
+        self._research_busy = True
+        self.research_btn.setEnabled(False)
+        self.research_btn.setText("Researching…")
+        self.research_label.setText("Searching live local sources — this can take a few seconds…")
+        self.research_label.setStyleSheet("color: #BFDBFE; background: transparent;")
+        run_async(self, lambda: self._do_research(src, q),
+                  lambda res: self._research_done(res),
+                  lambda msg: self._research_failed(msg))
+
+    def _research_done(self, res) -> None:
+        self._research_busy = False
+        self.research_btn.setEnabled(True)
+        self.research_btn.setText("Attach live results")
+        label_text, context = res
+        self.attach_research(label_text, context, switch=True)
+
+    def _research_failed(self, msg: str) -> None:
+        self._research_busy = False
+        self.research_btn.setEnabled(True)
+        self.research_btn.setText("Attach live results")
+        self.research_label.setText(f"Research failed: {msg}")
+        self.research_label.setStyleSheet("color: #F5B942; background: transparent;")
+
+    def _do_research(self, src: str, q: str) -> tuple[str, str]:
+        """Worker-thread live research for the AI Lawyer. Returns (label, context text)."""
+        if src == "deeds":
+            portal = deeds.selected_portal()
+            res = deeds.search_deeds(portal["id"], q, filter_advance=False, timeout=36)
+            if not res.get("ok"):
+                raise RuntimeError(res.get("message") or "Register of Deeds search failed")
+            rows = res.get("rows") or []
+            ctx = deeds.deeds_context_text(res)
+            if not rows:
+                ctx += "\n(No recorded-document rows matched that name.)"
+            return f"Register of Deeds — {portal.get('name', '')} · “{q}” · {len(rows)} of {res.get('total', 0)} index rows", ctx
+        if src == "courts":
+            res = courts.lookup_cases(q, timeout=28)
+            ctx = res.context_text()
+            if not res.all_hits():
+                raise RuntimeError("no court cases found" + ((" — " + "; ".join(res.errors[:2])) if res.errors else ""))
+            return f"Court cases — “{q}” · {len(res.nc_appellate)} NC appellate + {len(res.opinions)} opinions + {len(res.dockets)} dockets", ctx
+        if src == "offenders":
+            kind = offenders.classify_query(q)
+            lines: list[str] = []
+            if kind == "nearby":
+                loc = offenders.geocode(q, timeout=12)
+                msg, recs = offenders.nearby_pins(loc["lat"], loc["lon"], radius=3, timeout=16)
+                lines.append(f"NC SBI Sex Offender Registry — near {loc['address']} (within 3 miles): {msg}")
+                from concurrent.futures import ThreadPoolExecutor
+                top = recs[:6]
+                details = []
+                if top:
+                    with ThreadPoolExecutor(max_workers=3, thread_name_prefix="sherlock-ai-sbi") as ex:
+                        details = list(ex.map(lambda r: offenders.fetch_registry_detail(r.srn, r.name, timeout=14), top))
+                    # match details back (order is preserved by map)
+                for i, rec in enumerate(top, 1):
+                    det = details[i - 1] if i - 1 < len(details) else None
+                    bits = [f"{rec.name} (SRN {rec.srn})", rec.full_address, f"{rec.distance_miles:.2f} miles away" if rec.distance_miles is not None else ""]
+                    if det is not None:
+                        ch = "; ".join(o.summary() for o in det.offenses[:3]) or "no conviction details published"
+                        bits.append(f"charges/convictions: {ch}")
+                    lines.append(f"{i}. " + " · ".join(b for b in bits if b))
+                lines.append("Official registry: https://sexoffender.ncsbi.gov/ — registry data can lag; verify with the sheriff's office.")
+                return f"NC Sex Offender Registry — near {loc['address']} · {len(recs)} registered offenders", "\n".join(lines)[:7000]
+            first, last = offenders.parse_name(q)
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="sherlock-ai-rec") as ex:
+                f_reg = ex.submit(offenders.search_registry_names, first, last, 4, 16)
+                f_dac = ex.submit(offenders.search_dac, first, last, 4, 20)
+            reg_rows: list = []
+            dac_rows: list = []
+            errs = []
+            try:
+                _, reg_rows = f_reg.result()
+            except Exception as exc:
+                errs.append(str(exc))
+            try:
+                _, dac_rows = f_dac.result()
+            except Exception as exc:
+                errs.append(str(exc))
+            if not reg_rows and not dac_rows:
+                raise RuntimeError("; ".join(errs) or "no criminal records matched")
+            lines.append(f"NC criminal records for “{q}” — NC SBI Registry: {len(reg_rows)} record(s); NC DAC: {len(dac_rows)} record(s).")
+            for rec in reg_rows:
+                lines.append(f"[NC SBI Registry] {rec.name} (SRN {rec.srn}, age {rec.age or 'n/a'}, {rec.registration_status or 'status n/a'}) — {rec.full_address}.")
+                for off in rec.offenses[:4]:
+                    lines.append("   Conviction: " + off.summary() + f" (statute {off.statute or 'n/a'}; probation {off.probation or 'n/a'}; confinement {off.confinement or 'n/a'})")
+                lines.append(f"   Official record: {rec.detail_url}")
+            for rec in dac_rows:
+                lines.append(f"[NC DAC] {rec.name} (offender #{rec.offender_id}, age {rec.age or 'n/a'}, {rec.sex or ''} {rec.race or ''}) — status {rec.inmate_status or 'n/a'}.")
+                if rec.incarceration:
+                    lines.append("   Incarceration: " + "; ".join(f"{k}: {v}" for k, v in list(rec.incarceration.items())[:6]))
+                for off in rec.offenses[:6]:
+                    lines.append(f"   Charge: {off.offense} · offense date {off.offense_date or 'n/a'} · {off.offense_type or ''} {off.class_code or ''} · docket {off.docket or 'n/a'} · conviction {off.conviction_date or 'n/a'} · county {off.county or 'n/a'}")
+                lines.append(f"   Official record: {rec.detail_url}")
+            lines.append("An arrest/charge is not a conviction; only a court decides guilt. Trial-court case files & documents: NC eCourts Portal (https://portal-nc.tylertech.cloud/Portal/).")
+            return f"NC criminal records — “{q}” · {len(reg_rows)} registry + {len(dac_rows)} DAC record(s)", "\n".join(lines)[:8000]
+        if src == "property":
+            res = property_lookup.lookup_property(q, timeout=18)
+            if res.error:
+                raise RuntimeError(res.error)
+            loc = res.location or {}
+            lines = [f"Live property & utilities report for {loc.get('address', q)} — parcel found: {'yes' if res.parcel else 'no (NC OneMap covers North Carolina parcels)'}."]
+            for row in res.rows:
+                lines.append(f"- {row.site}: {row.context or ''}" + (f" ({row.url})" if row.url else ""))
+            util = res.utilities or {}
+            for label_u, key_u in (("Power lines nearby", "power"), ("Pipelines nearby", "pipelines"), ("Water features nearby", "water")):
+                items = util.get(key_u) or []
+                for it in items[:4]:
+                    lines.append(f"   {label_u}: {it.get('text', '')}")
+            return f"Property & utilities — {loc.get('address', q)} · {len(res.rows)} records" + (" · parcel found" if res.parcel else ""), "\n".join(lines)[:7000]
+        if src == "updates":
+            lc = lawupdates.load_location()
+            res = lawupdates.fetch_updates(lc["state"], lc["city"], lc["county"], topics=None, timeout=14)
+            ctx = lawupdates.updates_context_text(res)
+            total = sum(len(v) for v in res.get("topics", {}).values())
+            if not total:
+                raise RuntimeError("no recent law-update items were returned")
+            return f"Law updates — {res.get('location_text', '')} · {total} live items", ctx
+        raise RuntimeError("unknown research source")
 
     def _on_shutdown(self) -> None:
         if self._ai_worker is not None:
@@ -1272,11 +1493,16 @@ class ScannerPage(ToolPage):
 # ===========================================================================
 def create_tool_pages() -> dict[str, ToolPage]:
     """Instantiate every tool page (imported lazily from MainWindow)."""
+    from .tools_extra import BurnPage, CourtsPage, DeedsPage, UpdatesPage
     from .tools_ui import ImeiPage, OffendersPage, PropertyPage
 
     return {
         "offenders": OffendersPage(),
+        "courts": CourtsPage(),
         "property": PropertyPage(),
+        "deeds": DeedsPage(),
+        "burn": BurnPage(),
+        "updates": UpdatesPage(),
         "imei": ImeiPage(),
         "legal": LegalPage(),
         "radio": ScannerPage(),
