@@ -1629,7 +1629,7 @@ struct BurnPermitView: View {
                 if l.inNC {
                     let firstPart = l.address.split(separator: ",").first.map(String.init) ?? ""
                     let looksStreet = firstPart.range(of: "^\\d+[A-Za-z0-9\\-]*\\s+\\S", options: .regularExpression) != nil && firstPart.range(of: "^\\d{5}(-\\d{4})?$", options: .regularExpression) == nil
-                    if looksStreet, (fields["street"] ?? "").isEmpty { fields["street"] = firstPart }
+                    if looksStreet { fields["street"] = firstPart }
                     fields["town"] = l.city
                     fields["zipcode"] = l.zip
                     if (fields["community"] ?? "").isEmpty { fields["community"] = l.city }

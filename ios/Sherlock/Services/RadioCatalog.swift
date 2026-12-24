@@ -384,16 +384,24 @@ enum RadioCatalog {
 
     private static let localChannelsKey = "sherlock.radio.localChannels"
 
+    /// Two-letter state code from either "NC" or "North Carolina".
+    static func stateCode(_ raw: String) -> String {
+        let t = AppHTTP.collapse(raw)
+        if t.count == 2 { return t.uppercased() }
+        if let match = USStates.all.first(where: { $0.name.caseInsensitiveCompare(t) == .orderedSame }) { return match.code }
+        return t
+    }
+
     static func localChannelLabel(_ loc: RadioLocation) -> String {
         let city = AppHTTP.collapse(loc.city)
-        let state = AppHTTP.collapse(loc.state)
+        let state = stateCode(loc.state)
         if !city.isEmpty { return state.isEmpty ? city : "\(city), \(state)" }
         let label = AppHTTP.collapse(loc.label)
         return label.isEmpty ? String(format: "%.3f, %.3f", loc.lat, loc.lon) : label
     }
 
     static func localChannelID(_ loc: RadioLocation) -> String {
-        "\(AppHTTP.collapse(loc.city).lowercased())|\(AppHTTP.collapse(loc.state).lowercased())|\(String(format: "%.3f", loc.lat))|\(String(format: "%.3f", loc.lon))"
+        "\(AppHTTP.collapse(loc.city).lowercased())|\(stateCode(loc.state).lowercased())|\(String(format: "%.3f", loc.lat))|\(String(format: "%.3f", loc.lon))"
     }
 
     static func loadLocalGroups() -> [LocalChannelGroup] {
@@ -451,12 +459,12 @@ enum RadioCatalog {
         }
         for st in all where (st.distanceMiles ?? 99999) <= 160 { add(st) }
         if local.count < 3 {
-            let fullState = USStates.name(loc.state).lowercased()
-            let abbr = loc.state.lowercased()
+            let abbr = stateCode(loc.state).lowercased()
+            let fullState = USStates.name(abbr).lowercased()
             for st in all {
                 if local.count >= 16 { break }
                 let s = st.state.lowercased()
-                let sameState = !s.isEmpty && ((!fullState.isEmpty && (s == fullState || s.contains(fullState) || fullState.contains(s))) || (!abbr.isEmpty && s == abbr))
+                let sameState = !s.isEmpty && ((!fullState.isEmpty && (s == fullState || s.contains(fullState) || fullState.contains(s))) || (!abbr.isEmpty && stateCode(st.state).lowercased() == abbr))
                 let sameCity = !loc.city.isEmpty && (st.city.lowercased() == loc.city.lowercased() || st.displayLocation.lowercased().contains(loc.city.lowercased()))
                 if sameState || sameCity { add(st) }
             }
