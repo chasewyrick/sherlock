@@ -383,7 +383,7 @@ struct AddRadioStationView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") {
                         let res = RadioCatalog.addCustom(name: name, url: url, category: category, location: location)
-                        if let err = res.error { error = err } else if let st = res.station { onAdded(st); dismiss() }
+                        if !res.error.isEmpty { error = res.error } else if let st = res.station { onAdded(st); dismiss() }
                     }.font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(Color.gold)
                 }
             }

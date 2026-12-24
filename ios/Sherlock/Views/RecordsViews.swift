@@ -1154,7 +1154,7 @@ struct DeedPortalEditorView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") {
                         let res = DeedsService.addCustom(name: name, state: stateCode, county: county, city: city, url: url, cottBase: cottBase, note: note)
-                        if let err = res.error { error = err } else if let p = res.portal { onAdded(p); dismiss() }
+                        if !res.error.isEmpty { error = res.error } else if let p = res.portal { onAdded(p); dismiss() }
                     }.font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(Color.gold)
                 }
             }
