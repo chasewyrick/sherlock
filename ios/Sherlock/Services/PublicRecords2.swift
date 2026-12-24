@@ -710,7 +710,7 @@ enum ImeiService {
                     if parts.count >= 2, parts[1].trimmingCharacters(in: .whitespaces) == tac {
                         let brand = parts[0].trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
                         let specs = parts.count > 2 ? parts[2].trimmingCharacters(in: CharacterSet(charactersIn: "\" ")) : ""
-                        found = (brand, specs)
+                        found = (brand: brand, specs: specs)
                         stop = true
                     }
                 }
@@ -885,7 +885,7 @@ enum BurnPermitService {
         result.responseText = String(text.prefix(2400))
         for m in html.allMatches("<a[^>]+href=\"([^\"]+)\"[^>]*>([\\s\\S]*?)</a>") where result.links.count < 8 {
             let href = AppHTTP.decodeEntities(m[1]); let label = AppHTTP.htmlToText(m[2])
-            if !label.isEmpty, !result.links.contains(where: { $0.url == href }) { result.links.append((String(label.prefix(70)), href)) }
+            if !label.isEmpty, !result.links.contains(where: { $0.url == href }) { result.links.append((label: String(label.prefix(70)), url: href)) }
         }
         for pat in ["permit\\s*(?:number|no\\.?|#|id)\\s*[:#]?\\s*([A-Z0-9][A-Z0-9\\-]{2,})", "(?:authorization|confirmation)\\s*(?:number|no\\.?|#|code)\\s*[:#]?\\s*([A-Z0-9][A-Z0-9\\-]{2,})", "permit\\s+([A-Z0-9]{6,})"] {
             if let m = text.firstMatch(pat) { result.permitNumber = m[1].trimmingCharacters(in: .whitespaces); break }
