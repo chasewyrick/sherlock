@@ -833,7 +833,7 @@ struct CourtsView: View {
                     .padding(14).card(radius: 16)
                     if busy {
                         HStack(spacing: 8) {
-                            ProgressView().controlSize(.25).tint(Color.gold)
+                            ProgressView().controlSize(.small).tint(Color.gold)
                             Text("Searching NC Appellate Courts, CourtListener opinions and RECAP dockets… (the NC appellate site can take ~10–20 s)").font(.system(size: 12.5, weight: .medium, design: .rounded)).foregroundStyle(Color.textMuted)
                         }
                     }
