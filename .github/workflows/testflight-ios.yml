@@ -2,6 +2,15 @@ name: Upload to TestFlight
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'macOS runner (macos-15 = arm64 image with Xcode 26.x preinstalled)'
+        type: choice
+        default: 'macos-15'
+        options:
+          - macos-15
+          - macos-26
+          - macos-15-intel
 
 permissions:
   contents: read
@@ -18,8 +27,10 @@ env:
 jobs:
   testflight:
     name: Archive, sign and upload Sherlock to TestFlight
-    # macOS 26 image (Xcode 26 / iOS 26 SDK, required by App Store Connect since April 2026).
-    runs-on: macos-26
+    # arm64 macOS 15 image; the "Select latest available Xcode" step picks Xcode 26.x
+    # (iOS 26 SDK, required by App Store Connect since April 2026). macos-15 has a
+    # much larger runner pool than the newer macos-26 label.
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 60
     env:
       HAS_APPLE_KEY: ${{ secrets.APPLE_API_KEY_P8 != '' }}
