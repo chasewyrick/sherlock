@@ -429,7 +429,7 @@ final class RSSCollector: NSObject, XMLParserDelegate {
     private var inItem = false
     private var text = ""
     private var currentElement = ""
-    private var title = "", link = "", pubDate = "", source = "", description = ""
+    private var title = "", link = "", pubDate = "", source = "", descText = ""
     var items: [(title: String, link: String, pubDate: String, source: String, description: String)] = []
 
     func parse(_ data: Data) -> [(title: String, link: String, pubDate: String, source: String, description: String)] {
@@ -445,7 +445,7 @@ final class RSSCollector: NSObject, XMLParserDelegate {
         text = ""
         if elementName.lowercased() == "item" {
             inItem = true
-            title = ""; link = ""; pubDate = ""; source = ""; description = ""
+            title = ""; link = ""; pubDate = ""; source = ""; descText = ""
         }
     }
 
@@ -461,14 +461,14 @@ final class RSSCollector: NSObject, XMLParserDelegate {
             case "link": link += text
             case "pubdate": pubDate += text
             case "source": source += text
-            case "description": description += text
+            case "description": descText += text
             case "item":
                 inItem = false
                 items.append((title: title.trimmingCharacters(in: .whitespacesAndNewlines),
                               link: link.trimmingCharacters(in: .whitespacesAndNewlines),
                               pubDate: pubDate.trimmingCharacters(in: .whitespacesAndNewlines),
                               source: source.trimmingCharacters(in: .whitespacesAndNewlines),
-                              description: description))
+                              description: descText))
             default: break
             }
         }
