@@ -116,7 +116,9 @@ jobs:
               if st in (401, 403):
                   fail(msg, st, payload)
               fail("Bundle ID lookup failed.", st, payload)
-          bundles = payload.get("data", [])
+          # NOTE: filter[identifier] is a prefix match, so require an exact identifier match.
+          bundles = [b for b in payload.get("data", [])
+                     if (b.get("attributes") or {}).get("identifier") == bundle_id]
           if bundles:
               print("Bundle ID already registered:", bundle_id, "resource", bundles[0]["id"])
           else:
