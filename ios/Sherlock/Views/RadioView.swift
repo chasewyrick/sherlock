@@ -13,13 +13,33 @@ struct RadioView: View {
     @State private var category = "All"
     @State private var segment = 0
     @State private var loading = false
+    @State private var loadingText = "Finding live stations near you…"
+    @State private var locationError = ""
     @State private var status = "Loading live scanner stations…"
     @State private var selected: RadioStation?
     @State private var showAdd = false
     @State private var directoryWarning = ""
 
+    private func matches(_ st: RadioStation, query: String, category: String) -> Bool {
+        if category != "All" {
+            if category == "Fire & EMS" {
+                if !["Fire & EMS", "Fire"].contains(st.category) { return false }
+            } else if category == "Fire" {
+                if !["Fire", "Fire & EMS"].contains(st.category) { return false }
+            } else if st.category != category {
+                return false
+            }
+        }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !q.isEmpty {
+            let hay = [st.name, st.city, st.state, st.country, st.tags, st.category, st.source, st.displayLocation].joined(separator: " ").lowercased()
+            if !q.split(separator: " ").allSatisfy({ hay.contains($0) }) { return false }
+        }
+        return true
+    }
+
     private var visibleStations: [RadioStation] {
-        segment == 0 ? stations : favorites
+        segment == 0 ? stations : favorites.filter { matches($0, query: searchText, category: category) }
     }
 
     private var playingStation: RadioStation? {
@@ -45,15 +65,19 @@ struct RadioView: View {
                         if loading {
                             HStack(spacing: 8) {
                                 ProgressView().controlSize(.small).tint(Color.gold)
-                                Text("Finding live stations near you…").font(.system(size: 12.5, weight: .medium, design: .rounded)).foregroundStyle(Color.textMuted)
+                                Text(loadingText).font(.system(size: 12.5, weight: .medium, design: .rounded)).foregroundStyle(Color.textMuted)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         if !status.isEmpty {
                             Text(status).font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(Color.textMuted).fixedSize(horizontal: false, vertical: true)
                         }
                         if visibleStations.isEmpty && !loading {
-                            StatusBanner(kind: "info", title: segment == 1 ? "No favorites yet" : "No stations match",
-                                         subtitle: segment == 1 ? "Star any station — or add your own stream — and it will be saved here on this device." : "Try clearing the search / category, or change your location.")
+                            StatusBanner(kind: "info",
+                                         title: segment == 1 ? (favorites.isEmpty ? "No favorites yet" : "No favorites match") : "No stations match",
+                                         subtitle: segment == 1
+                                            ? (favorites.isEmpty ? "Star any station — or add your own stream — and it will be saved here on this device." : "Clear the search or choose “All” categories to see all your saved favorites.")
+                                            : "Try clearing the search / category, or change your location.")
                         }
                         ForEach(visibleStations) { st in stationCard(st) }
                         Text("Live streams are provided by open public sources (TrunkRelay.org, SomaFM, Bay County Scanner, RadioReference public stream, WARSUG and the Radio Browser community directory). Feeds can go offline or switch to music/ads — that's the provider, not the app. Only listen to public streams you are allowed to access; never use scanner traffic to commit crimes or endanger anyone.")
@@ -70,23 +94,33 @@ struct RadioView: View {
             AddRadioStationView { newStation in
                 selected = newStation
                 segment = 0
+                searchText = ""
+                category = "All"
                 reloadCatalog()
                 favorites = RadioCatalog.loadFavorites()
+                updateStatus()
             }
         }
         .onAppear {
             if stations.isEmpty && !loading { start() }
         }
-        .onChange(of: searchText) { _, _ in reloadCatalog() }
-        .onChange(of: category) { _, _ in reloadCatalog() }
+        .onChange(of: searchText) { _, _ in
+            reloadCatalog()
+            updateStatus()
+        }
+        .onChange(of: category) { _, _ in
+            reloadCatalog()
+            updateStatus()
+        }
+        .onChange(of: segment) { _, _ in updateStatus() }
     }
 
     // MARK: controls
 
     private var controlsCard: some View {
         VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 7) {
-                Image(systemName: "location.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(Color.gold)
+            HStack(alignment: .top, spacing: 7) {
+                Image(systemName: "location.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(Color.gold).padding(.top, 2)
                 Text(locationLabel).font(.system(size: 12.5, weight: .semibold, design: .rounded)).foregroundStyle(Color.textSoft).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 7) {
@@ -99,16 +133,27 @@ struct RadioView: View {
                     .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.stroke, lineWidth: 1))
                 Button { setLocation() } label: {
                     Text("Set").font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(Color.gold)
-                        .padding(.horizontal, 12).frame(height: 36)
+                        .padding(.horizontal, 14).frame(height: 36)
                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.gold.opacity(0.10)))
                         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.gold.opacity(0.35), lineWidth: 1))
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).disabled(loading)
+            }
+            HStack(spacing: 8) {
                 Button { useMyLocation() } label: {
-                    Label("Use my location", systemImage: "location.circle.fill").font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(Color.gold)
-                        .padding(.horizontal, 10).frame(height: 36)
+                    Label("Use my location", systemImage: "location.circle.fill")
+                        .font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(Color.gold)
+                        .padding(.horizontal, 10).frame(height: 34)
                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.gold.opacity(0.10)))
                         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.gold.opacity(0.35), lineWidth: 1))
+                }.buttonStyle(.plain).disabled(loading)
+                Spacer(minLength: 4)
+                Button { showAdd = true } label: {
+                    Label("Add station", systemImage: "plus.circle.fill").font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(Color.gold)
                 }.buttonStyle(.plain)
+                Button { refreshDirectory() } label: {
+                    Image(systemName: "arrow.clockwise").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.textSoft)
+                        .frame(width: 34, height: 34).background(Circle().fill(Color.surface3))
+                }.buttonStyle(.plain).disabled(loading).accessibilityLabel("Refresh station directory")
             }
             HStack(spacing: 7) {
                 HStack(spacing: 6) {
@@ -129,22 +174,13 @@ struct RadioView: View {
                     }
                 } label: {
                     HStack(spacing: 4) {
-                        Text(category).font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(Color.gold)
+                        Text(category).font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(Color.gold).lineLimit(1)
                         Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Color.gold)
                     }
                     .padding(.horizontal, 10).frame(height: 36)
                     .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.gold.opacity(0.10)))
                     .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.gold.opacity(0.35), lineWidth: 1))
                 }
-            }
-            HStack(spacing: 8) {
-                Button { showAdd = true } label: {
-                    Label("Add station", systemImage: "plus.circle.fill").font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(Color.gold)
-                }.buttonStyle(.plain)
-                Spacer()
-                Button { refreshDirectory() } label: {
-                    Label("Refresh directory", systemImage: "arrow.clockwise").font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(Color.textSoft)
-                }.buttonStyle(.plain).disabled(loading)
             }
         }
         .padding(14).card(radius: 16)
@@ -190,6 +226,7 @@ struct RadioView: View {
             Button {
                 _ = RadioCatalog.toggleFavorite(st)
                 favorites = RadioCatalog.loadFavorites()
+                DispatchQueue.main.async { updateStatus() }
             } label: {
                 Image(systemName: fav ? "star.fill" : "star")
                     .font(.system(size: 16, weight: .semibold))
@@ -254,14 +291,17 @@ struct RadioView: View {
     private func start() {
         guard !loading else { return }
         loading = true
-        status = "Detecting your approximate location…"
+        loadingText = "Detecting your approximate location…"
+        locationError = ""
+        status = ""
         Task { @MainActor in
             do {
                 let loc = try await RadioCatalog.ipLocation()
                 near = loc
                 locationLabel = "📍 \(loc.label) · \(loc.source)"
+                locationError = ""
             } catch {
-                status = "Couldn't detect your location automatically — enter a city or ZIP, or browse all stations."
+                locationError = "Couldn't detect your approximate location automatically — enter a city or ZIP, or browse all stations."
             }
             let rb = await RadioCatalog.radioBrowserStations()
             directory = rb.stations
@@ -274,16 +314,20 @@ struct RadioView: View {
     }
 
     private func useMyLocation() {
+        guard !loading else { return }
         loading = true
-        status = "Detecting your approximate location…"
+        loadingText = "Detecting your approximate location…"
+        locationError = ""
+        status = ""
         Task { @MainActor in
             do {
                 let loc = try await RadioCatalog.ipLocation()
                 near = loc
                 locationLabel = "📍 \(loc.label) · \(loc.source)"
+                locationError = ""
                 reloadCatalog()
             } catch {
-                status = "Couldn't detect your location: \(error.localizedDescription). Enter a city or ZIP instead."
+                locationError = "Couldn't detect your location: \(error.localizedDescription). Enter a city or ZIP instead."
             }
             loading = false
             updateStatus()
@@ -292,18 +336,26 @@ struct RadioView: View {
 
     private func setLocation() {
         let text = locationQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { status = "Enter a city, state or ZIP code first (e.g. “Raleigh, NC” or “27601”)."; return }
+        guard !text.isEmpty else {
+            locationError = "Enter a city, state or ZIP code first (e.g. “Raleigh, NC” or “27601”)."
+            updateStatus()
+            return
+        }
+        guard !loading else { return }
         loading = true
-        status = "Locating “\(text)”…"
+        loadingText = "Locating “\(text)”…"
+        locationError = ""
+        status = ""
         Task { @MainActor in
             do {
                 let loc = try await RadioCatalog.geocodeLocation(text)
                 near = loc
                 locationLabel = "📍 \(loc.label) · \(loc.source)"
                 locationQuery = ""
+                locationError = ""
                 reloadCatalog()
             } catch {
-                status = "Couldn't set location: \(error.localizedDescription)"
+                locationError = "Couldn't set location: \(error.localizedDescription)"
             }
             loading = false
             updateStatus()
@@ -311,8 +363,10 @@ struct RadioView: View {
     }
 
     private func refreshDirectory() {
+        guard !loading else { return }
         loading = true
-        status = "Refreshing the live station directory…"
+        loadingText = "Refreshing the live station directory…"
+        status = ""
         Task { @MainActor in
             let rb = await RadioCatalog.radioBrowserStations(force: true)
             directory = rb.stations
@@ -328,20 +382,35 @@ struct RadioView: View {
         if let sel = selected {
             if let match = stations.first(where: { $0.key == sel.key }) ?? RadioCatalog.loadFavorites().first(where: { $0.key == sel.key }) {
                 selected = match
+            } else if !controller.isPlaying(sel) {
+                selected = stations.first ?? RadioCatalog.loadFavorites().first
             }
         } else if selected == nil && !stations.isEmpty {
             selected = stations.first
         }
-        if segment == 0 { favorites = RadioCatalog.loadFavorites() }
+        favorites = RadioCatalog.loadFavorites()
     }
 
     private func updateStatus() {
         guard !loading else { return }
+        let suffix = locationError.isEmpty ? "" : " · \(locationError)"
+        if segment == 1 {
+            var msg: String
+            if favorites.isEmpty {
+                msg = "No favorites yet — tap the star on any station to save it here on this device."
+            } else {
+                let shown = visibleStations.count
+                msg = shown == favorites.count ? "\(favorites.count) favorite station(s) saved on this device." : "\(shown) of \(favorites.count) favorite station(s) shown."
+            }
+            if !directoryWarning.isEmpty { msg += " · \(directoryWarning)" }
+            status = msg + suffix
+            return
+        }
         let count = stations.count
         let nearTxt = near == nil ? "add a location to sort by distance" : "nearest first to your location"
         var msg = count == 0 ? "No stations matched — try clearing the search/category or change your location." : "\(count) live station(s) · \(nearTxt)"
         if !directoryWarning.isEmpty { msg += " · \(directoryWarning)" }
-        status = msg
+        status = msg + suffix
     }
 }
 

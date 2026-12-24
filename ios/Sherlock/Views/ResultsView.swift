@@ -208,13 +208,9 @@ struct ResultsView: View {
             } else {
                 LazyVStack(spacing: 8) {
                     ForEach(rows) { result in
-                        Button {
+                        ResultRow(result: result, showContext: !store.isUsernameMode || result.label != nil) {
                             selectedResult = result
-                        } label: {
-                            ResultRow(result: result, showContext: !store.isUsernameMode || result.label != nil)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Shows full details and a live page preview")
                     }
                     Text(store.isUsernameMode ? "Tap any row for full details and a live page preview." : "Tap any row for full details, its link and a live page preview.")
                         .font(.system(size: 11, weight: .medium, design: .rounded))

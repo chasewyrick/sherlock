@@ -3,20 +3,16 @@ import UIKit
 
 // MARK: - AI Lawyer chat (tab + sheet)
 
-struct ChatMessage: Identifiable, Equatable {
-    let id = UUID()
-    let role: String
-    var content: String
-}
-
 struct AIChatView: View {
     var embedded: Bool = true
     @EnvironmentObject private var store: SherlockStore
     @Environment(\.dismiss) private var dismiss
-    @State private var messages: [ChatMessage] = []
     @State private var input = ""
-    @State private var busy = false
     @FocusState private var inputFocused: Bool
+
+    /// Shared app-wide conversation and busy flag (persists across tabs, segments and the sheet).
+    private var messages: [ChatMessage] { store.aiMessages }
+    private var busy: Bool { store.aiBusy }
 
     private let quickPrompts: [(String, String)] = [
         ("Rights if arrested", "If I am arrested in North Carolina, what are my rights and what should I do?"),
@@ -61,27 +57,35 @@ struct AIChatView: View {
                             if !store.aiResearch.isEmpty { researchCard }
                             ForEach(messages) { msg in messageBubble(msg) }
                             if busy { typingBubble.id("typing") }
+                            Text("AI Lawyer gives general legal information, not legal advice, and is not a lawyer. No attorney-client relationship is created. Laws vary by state and change — verify with official sources and talk to a licensed attorney about your situation. Emergencies: call 911.")
+                                .font(.system(size: 10.5, weight: .regular, design: .rounded))
+                                .foregroundStyle(Color.textFaint)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                                .padding(.horizontal, 10)
+                                .padding(.top, 6)
                             Color.clear.frame(height: 1).id("bottom")
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
                     }
                     .scrollDismissesKeyboard(.interactively)
-                    .onChange(of: messages.count) { _, _ in
+                    .onAppear {
+                        DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
+                    }
+                    .onChange(of: store.aiMessages.count) { _, _ in
                         withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
                     }
-                    .onChange(of: busy) { _, _ in
+                    .onChange(of: store.aiBusy) { _, _ in
+                        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    }
+                    .onChange(of: store.aiResearch.count) { _, _ in
                         withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
                     }
                 }
                 quickPromptsBar
                 inputBar
-                Text("AI Lawyer gives general legal information, not legal advice, and is not a lawyer. No attorney-client relationship is created. Laws vary by state and change — verify with official sources and talk to a licensed attorney about your situation. Emergencies: call 911.")
-                    .font(.system(size: 10, weight: .regular, design: .rounded))
-                    .foregroundStyle(Color.textFaint)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 8)
+                Spacer(minLength: 0).frame(height: 4)
             }
         }
     }
@@ -105,9 +109,7 @@ struct AIChatView: View {
             Spacer(minLength: 0)
             if !store.aiResearch.isEmpty || !messages.isEmpty {
                 Button {
-                    if busy { return }
-                    messages = []
-                    store.clearResearch()
+                    store.clearAIChat()
                 } label: {
                     Image(systemName: "trash")
                         .font(.system(size: 13, weight: .bold))
@@ -140,10 +142,27 @@ struct AIChatView: View {
                 .foregroundStyle(Color.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
             researchToolsRow
+            HStack(spacing: 7) {
+                Button { store.openRecord(.courts) } label: { shortcutChip("Court cases", "building.columns.fill") }.buttonStyle(.plain)
+                Button { store.openRecord(.incidents) } label: { shortcutChip("Crime & 911 map", "map.fill") }.buttonStyle(.plain)
+                Button { store.openRecord(.savedDocuments) } label: { shortcutChip("Saved files", "folder.fill") }.buttonStyle(.plain)
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(radius: 16)
+    }
+
+    private func shortcutChip(_ title: String, _ symbol: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol).font(.system(size: 10.5, weight: .bold))
+            Text(title).font(.system(size: 11.5, weight: .bold, design: .rounded)).lineLimit(1)
+        }
+        .foregroundStyle(Color.gold)
+        .padding(.horizontal, 9)
+        .frame(height: 30)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.gold.opacity(0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.gold.opacity(0.3), lineWidth: 1))
     }
 
     @State private var pickerSource = "deeds"
@@ -323,19 +342,19 @@ struct AIChatView: View {
     private func send(_ raw: String?) {
         let text = (raw ?? input).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !busy else { return }
-        let history = messages.map { (role: $0.role, content: $0.content) }
-        messages.append(ChatMessage(role: "user", content: text))
+        let history = store.aiMessages.map { (role: $0.role, content: $0.content) }
+        store.aiMessages.append(ChatMessage(role: "user", content: text))
         if raw == nil { input = "" }
-        busy = true
+        store.aiBusy = true
         let context = store.aiResearch.map { "[\($0.label)]\n\($0.text)" }.joined(separator: "\n\n")
         Task { @MainActor in
             do {
                 let answer = try await AIService.ask(question: text, history: history, context: context)
-                messages.append(ChatMessage(role: "assistant", content: answer))
+                store.aiMessages.append(ChatMessage(role: "assistant", content: answer))
             } catch {
-                messages.append(ChatMessage(role: "assistant", content: "⚠ I couldn't get an answer right now: \(error.localizedDescription)\n\nCheck your internet connection and try again, or ask a shorter question."))
+                store.aiMessages.append(ChatMessage(role: "assistant", content: "⚠ I couldn't get an answer right now: \(error.localizedDescription)\n\nCheck your internet connection and try again, or ask a shorter question."))
             }
-            busy = false
+            store.aiBusy = false
         }
     }
 
@@ -424,27 +443,37 @@ struct AIChatView: View {
 
 struct LegalHomeView: View {
     @State private var segment = 0
-    @EnvironmentObject private var store: SherlockStore
 
     var body: some View {
         ZStack {
             AppBackground()
             VStack(spacing: 0) {
-                Picker("Laws & AI", selection: $segment) {
-                    Text("Laws").tag(0)
+                recordTitle("Laws, Updates & Official Sources", "Search live federal regulations and rules, open official state law sources, and follow live gun/driving law updates for your area. Ask the AI Lawyer tab for plain-English explanations.")
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                Picker("Laws", selection: $segment) {
+                    Text("Laws & Sources").tag(0)
                     Text("Law Updates").tag(1)
-                    Text("AI Lawyer").tag(2)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .padding(.bottom, 4)
-                switch segment {
-                case 0: LawLookupView()
-                case 1: LawUpdatesView()
-                default: AIChatView(embedded: true)
+                ZStack {
+                    LawLookupView()
+                        .opacity(segment == 0 ? 1 : 0)
+                        .allowsHitTesting(segment == 0)
+                        .accessibilityHidden(segment != 0)
+                    LawUpdatesView()
+                        .opacity(segment == 1 ? 1 : 0)
+                        .allowsHitTesting(segment == 1)
+                        .accessibilityHidden(segment != 1)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+        }
+        .onChange(of: segment) { _, _ in
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
     }
 }
@@ -482,9 +511,9 @@ struct LawLookupView: View {
                         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.strokeStrong, lineWidth: 1))
                         .onSubmit { search() }
                     Picker("Scope", selection: $scopeIndex) {
-                        Text("Federal + state sources").tag(0)
-                        Text("Federal only").tag(1)
-                        Text("State sources only").tag(2)
+                        Text("All sources").tag(0)
+                        Text("Federal").tag(1)
+                        Text("State").tag(2)
                     }
                     .pickerStyle(.segmented)
                     Button { search() } label: {

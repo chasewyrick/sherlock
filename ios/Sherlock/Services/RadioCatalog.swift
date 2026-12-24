@@ -30,7 +30,7 @@ struct RadioStation: Identifiable, Hashable, Codable {
         guard let d = distanceMiles else { return "" }
         if d < 0.2 { return String(format: "%.0f ft away", d * 5280) }
         if d < 1000 { return String(format: "%.1f mi away", d) }
-        return String(format: "%,.0f mi away", d)
+        return String(format: "%.0f mi away", d)
     }
 }
 

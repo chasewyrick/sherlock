@@ -66,6 +66,7 @@ struct HomeView: View {
 
                 hero
                 searchCard
+                quickTools
 
                 if !store.history.isEmpty {
                     recentCard
@@ -380,7 +381,7 @@ struct HomeView: View {
     // MARK: Recent hunts / lookups
 
     private var recentCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("RECENT HUNTS & LOOKUPS")
                     .font(.system(size: 10.5, weight: .bold, design: .rounded))
@@ -392,50 +393,44 @@ struct HomeView: View {
                     .foregroundStyle(Color.textMuted)
                     .buttonStyle(.plain)
             }
-            LazyVGrid(
-                columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
-                spacing: 10
-            ) {
+            VStack(spacing: 8) {
                 ForEach(Array(store.history.prefix(historyLimit))) { entry in
                     let entryMode = entry.targetMode
                     Button {
                         targetFocused = false
                         store.rerun(entry)
                     } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 6) {
-                                Image(systemName: entryMode.symbol)
-                                    .font(.system(size: 10.5, weight: .bold))
-                                    .foregroundStyle(Color.gold)
+                        HStack(spacing: 10) {
+                            Image(systemName: entryMode.symbol)
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(Color.gold)
+                                .frame(width: 32, height: 32)
+                                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.gold.opacity(0.12)))
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(entry.username)
                                     .font(.system(size: 14.5, weight: .bold, design: .rounded))
                                     .foregroundStyle(Color.textPrimary)
                                     .lineLimit(1)
-                                Spacer(minLength: 0)
-                                Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 10, weight: .heavy))
-                                    .foregroundStyle(Color.textFaint)
-                            }
-                            HStack(spacing: 5) {
-                                Text(entry.claimed > 0 ? "\(entry.claimed) \(entryMode == .username ? "claimed" : "found")" : (entryMode == .username ? "none claimed" : "none found"))
-                                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                                    .foregroundStyle(entry.claimed > 0 ? Color.mint : Color.textMuted)
-                                Text("· \(entry.relativeText)")
+                                Text("\(entry.claimed) \(entryMode == .username ? "claimed" : "found") · \(entry.relativeText)")
                                     .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                                    .foregroundStyle(Color.textFaint)
+                                    .foregroundStyle(entry.claimed > 0 ? Color.mint : Color.textMuted)
                                     .lineLimit(1)
-                                Spacer(minLength: 0)
-                                Text(entryMode == .username ? "username" : entryMode.title.lowercased())
-                                    .font(.system(size: 9.5, weight: .heavy, design: .rounded))
-                                    .foregroundStyle(Color.gold)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Capsule().fill(Color.gold.opacity(0.12)))
                             }
+                            Spacer(minLength: 4)
+                            Text(entryMode == .username ? "username" : entryMode.title.lowercased())
+                                .font(.system(size: 9.5, weight: .heavy, design: .rounded))
+                                .foregroundStyle(Color.gold)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(Color.gold.opacity(0.12)))
+                                .lineLimit(1)
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 10, weight: .heavy))
+                                .foregroundStyle(Color.textFaint)
                         }
-                        .padding(12)
+                        .padding(11)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .card(radius: 14, fill: Color.surface2)
+                        .card(radius: 13, fill: Color.surface2)
                     }
                     .buttonStyle(.plain)
                 }
@@ -443,6 +438,43 @@ struct HomeView: View {
         }
         .padding(16)
         .card()
+    }
+
+    // MARK: Quick tool jumps
+
+    private var quickTools: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("JUMP TO A TOOL")
+                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                .tracking(1.4)
+                .foregroundStyle(Color.textMuted)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    quickToolButton("Crime & 911 Map", "map.fill", Color(hex: 0xF87171)) { store.openRecord(.incidents) }
+                    quickToolButton("Court Cases", "building.columns.fill", Color(hex: 0x60A5FA)) { store.openRecord(.courts) }
+                    quickToolButton("Saved Documents", "folder.fill", Color.mint) { store.openRecord(.savedDocuments) }
+                    quickToolButton("All Records & Tools", "square.grid.2x2.fill", Color.gold) {
+                        store.recordsRoute = nil
+                        store.selectedTab = 1
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    private func quickToolButton(_ title: String, _ symbol: String, _ tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 11.5, weight: .bold)).foregroundStyle(tint)
+                Text(title).font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(Color.textPrimary).lineLimit(1)
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 36)
+            .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.surface))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(tint.opacity(0.4), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 
     private var disclaimer: some View {

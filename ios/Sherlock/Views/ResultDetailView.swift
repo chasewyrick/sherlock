@@ -8,6 +8,7 @@ struct ResultDetailView: View {
     @State private var preview: PagePreview?
     @State private var loadingPreview = false
     @State private var previewAsked = false
+    @State private var copied = false
 
     var body: some View {
         NavigationStack {
@@ -202,14 +203,18 @@ struct ResultDetailView: View {
             }
             Button {
                 UIPasteboard.general.string = result.url
+                withAnimation(.easeInOut(duration: 0.15)) { copied = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                    withAnimation(.easeInOut(duration: 0.15)) { copied = false }
+                }
             } label: {
-                Label("Copy link", systemImage: "doc.on.doc")
+                Label(copied ? "Link copied" : "Copy link", systemImage: copied ? "checkmark" : "doc.on.doc")
                     .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.textSoft)
+                    .foregroundStyle(copied ? Color.mint : Color.textSoft)
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
                     .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.surface2))
-                    .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(Color.stroke, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(copied ? Color.mint.opacity(0.5) : Color.stroke, lineWidth: 1))
             }
             .buttonStyle(.plain)
             .disabled(result.url.isEmpty)

@@ -7,6 +7,25 @@ struct AIResearchAttachment: Identifiable, Equatable {
     let text: String
 }
 
+/// One message in the app-wide AI Lawyer conversation (shared by the AI tab and the sheet).
+struct ChatMessage: Identifiable, Equatable {
+    let id = UUID()
+    let role: String
+    var content: String
+}
+
+/// Destinations pushed inside the Records tab's NavigationStack (also used for Home quick links).
+enum RecordRoute: String, Hashable, CaseIterable {
+    case incidents
+    case offenders
+    case courts
+    case deeds
+    case property
+    case burn
+    case imei
+    case savedDocuments
+}
+
 /// App-wide state for Sherlock for iPhone: settings, site manifest, the active hunt or
 /// lookup, search history, and AI research attachments. All mutation happens on the main actor.
 @MainActor
@@ -73,10 +92,20 @@ final class SherlockStore: ObservableObject {
 
     @Published private(set) var history: [HistoryEntry] = []
 
+    // MARK: Navigation (tabs + Records stack)
+
+    /// Selected tab: 0 Search, 1 Records, 2 Laws, 3 Radio, 4 AI Lawyer.
+    @Published var selectedTab: Int = 0
+    /// Route pushed inside the Records tab (nil = Records hub).
+    @Published var recordsRoute: RecordRoute?
+
     // MARK: AI Lawyer (app-wide)
 
     @Published var aiSheetVisible = false
     @Published var aiResearch: [AIResearchAttachment] = []
+    /// The single shared AI Lawyer conversation (persists across tabs, segments and the sheet).
+    @Published var aiMessages: [ChatMessage] = []
+    @Published var aiBusy = false
 
     private let defaults = UserDefaults.standard
     private var huntTask: Task<Void, Never>?
@@ -435,9 +464,7 @@ final class SherlockStore: ObservableObject {
     /// Re-run a history entry in the mode it was originally run with.
     func rerun(_ entry: HistoryEntry) {
         guard phase != .hunting else { return }
-        if entry.targetMode != .username {
-            inputType = InputType(mode: entry.targetMode)
-        }
+        inputType = InputType(mode: entry.targetMode)
         startHunt(username: entry.username, mode: entry.targetMode)
     }
 
@@ -470,6 +497,20 @@ final class SherlockStore: ObservableObject {
     func openAI(label: String? = nil, context: String? = nil) {
         if let label, let context { attachResearch(label: label, context: context) }
         aiSheetVisible = true
+    }
+
+    /// Jump to a Records tool from anywhere (e.g. Home quick links or the AI welcome card).
+    func openRecord(_ route: RecordRoute) {
+        aiSheetVisible = false
+        recordsRoute = route
+        selectedTab = 1
+    }
+
+    /// Clear the shared AI conversation (and any attached research).
+    func clearAIChat() {
+        guard !aiBusy else { return }
+        aiMessages = []
+        aiResearch = []
     }
 
     // MARK: History

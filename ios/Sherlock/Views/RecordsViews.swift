@@ -156,38 +156,89 @@ struct AskAIButton: View {
 // MARK: - Records hub
 
 struct RecordsHomeView: View {
+    @EnvironmentObject private var store: SherlockStore
+    @State private var query = ""
+
+    private struct ToolItem: Identifiable {
+        let id: String
+        let title: String
+        let subtitle: String
+        let icon: String
+        let color: Color
+        let route: RecordRoute
+    }
+
+    private let sections: [(String, [ToolItem])] = [
+        ("CRIME, CALLS & COURTS", [
+            ToolItem(id: "incidents", title: "Crime, 911 Calls & Police Reports — Live Map",
+                     subtitle: "Live map of 911 calls, police dispatch calls and crime reports (Seattle, Cincinnati, Montgomery County, New Orleans, Chicago, Dallas, NYPD) with nearby scanner audio, recordable clips and full incident details",
+                     icon: "map.fill", color: Color(hex: 0xF87171), route: .incidents),
+            ToolItem(id: "offenders", title: "Offenders & Criminal Records",
+                     subtitle: "NC Sex Offender Registry live map (near an address) + NC DAC criminal sentences, incarceration and full charge history (by name)",
+                     icon: "shield.lefthalf.filled", color: Color(hex: 0xF87171), route: .offenders),
+            ToolItem(id: "courts", title: "Court Cases — Details & Documents",
+                     subtitle: "NC appellate dockets & opinions + CourtListener opinions and RECAP filings; full case details, downloadable case documents, docket links, save & share",
+                     icon: "building.columns.fill", color: Color(hex: 0x60A5FA), route: .courts),
+            ToolItem(id: "saved", title: "Saved Documents, Reports & Audio Clips",
+                     subtitle: "Preview, share, save to Files or delete every document, report and scanner clip saved on this device",
+                     icon: "folder.fill", color: Color.mint, route: .savedDocuments),
+        ]),
+        ("PROPERTY, DEEDS & PERMITS", [
+            ToolItem(id: "deeds", title: "Register of Deeds — Living Wills & Documents",
+                     subtitle: "Live Rowan County (NC) Cott eSearch index, full index-entry details, saved search reports + add your own state and city/county Register of Deeds",
+                     icon: "doc.text.fill", color: Color.mint, route: .deeds),
+            ToolItem(id: "property", title: "Property & Utilities",
+                     subtitle: "NC OneMap parcel boundary, owner & public mailing address, tax values, power lines, water/pipelines and 811 dig info",
+                     icon: "house.fill", color: Color.gold, route: .property),
+            ToolItem(id: "burn", title: "Burn Permits — N.C. Forest Service",
+                     subtitle: "Check your burning address & county, describe what you're burning and apply for an official online permit (Rowan County & statewide)",
+                     icon: "flame.fill", color: Color(hex: 0xFB923C), route: .burn),
+        ]),
+        ("DEVICES & LOOKUPS", [
+            ToolItem(id: "imei", title: "IMEI & Device Lookup",
+                     subtitle: "Validate an IMEI and identify the phone or device model from the open TAC database",
+                     icon: "iphone", color: Color.lilac, route: .imei),
+        ]),
+    ]
+
+    private var filteredSections: [(String, [ToolItem])] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return sections }
+        return sections.map { section in
+            (section.0, section.1.filter { item in
+                let hay = (item.title + " " + item.subtitle + " " + item.id).lowercased()
+                return q.split(separator: " ").allSatisfy { hay.contains($0) }
+            })
+        }.filter { !$0.1.isEmpty }
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
                 AppBackground()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        recordTitle("Public Records & Tools", "Live local, state and national sources — fetched when you search. Verify every record with the official source before relying on it.")
-                        NavigationLink { OffenderLookupView() } label: {
-                            ToolInfoCard(icon: "shield.lefthalf.filled", color: Color(hex: 0xF87171), title: "Offenders & Criminal Records",
-                                         subtitle: "NC Sex Offender Registry live map (near an address) + NC DAC criminal sentences & incarceration (by name)")
-                        }.buttonStyle(.plain)
-                        NavigationLink { CourtsView() } label: {
-                            ToolInfoCard(icon: "building.columns.fill", color: Color(hex: 0x60A5FA), title: "Court Cases — by Number or Name",
-                                         subtitle: "NC appellate dockets & opinions + CourtListener opinions and RECAP case documents; trial-court links (eCourts)")
-                        }.buttonStyle(.plain)
-                        NavigationLink { PropertyLookupView() } label: {
-                            ToolInfoCard(icon: "house.fill", color: Color.gold, title: "Property & Utilities",
-                                         subtitle: "NC OneMap parcel boundary, owner & public mailing address, tax values, power lines, water/pipelines and 811 dig info")
-                        }.buttonStyle(.plain)
-                        NavigationLink { DeedsView() } label: {
-                            ToolInfoCard(icon: "doc.text.fill", color: Color.mint, title: "Register of Deeds — Living Wills & Documents",
-                                         subtitle: "Live Rowan County (NC) Cott eSearch index + add your own state and city/county Register of Deeds")
-                        }.buttonStyle(.plain)
-                        NavigationLink { BurnPermitView() } label: {
-                            ToolInfoCard(icon: "flame.fill", color: Color(hex: 0xFB923C), title: "Burn Permits — N.C. Forest Service",
-                                         subtitle: "Check your burning address & county, describe what you're burning and apply for an official online permit (Rowan County & statewide)")
-                        }.buttonStyle(.plain)
-                        NavigationLink { ImeiLookupView() } label: {
-                            ToolInfoCard(icon: "iphone", color: Color.lilac, title: "IMEI & Device Lookup",
-                                         subtitle: "Validate an IMEI and identify the phone or device model from the open TAC database")
-                        }.buttonStyle(.plain)
-                        Text("Public records are provided for information only. Registry entries can lag and are supplied by agencies/registrants; arrest or charge is not a conviction. Use this data lawfully — never to harass, threaten or intimidate.")
+                        recordTitle("Public Records & Tools", "One hub for live records, courts, documents, property, permits, devices and saved files. Tap a tool below — or search to find one fast.")
+                        searchField
+                        if filteredSections.isEmpty {
+                            StatusBanner(kind: "info", title: "No tools match “\(query)”", subtitle: "Try words like court, deeds, 911, property, burn, IMEI, saved or scanner.")
+                        }
+                        ForEach(Array(filteredSections.enumerated()), id: \.offset) { entry in
+                            Text(entry.element.0)
+                                .font(.system(size: 10.5, weight: .heavy, design: .rounded))
+                                .tracking(1.2)
+                                .foregroundStyle(Color.textMuted)
+                                .padding(.top, 4)
+                            ForEach(entry.element.1) { item in
+                                Button {
+                                    store.recordsRoute = item.route
+                                } label: {
+                                    ToolInfoCard(icon: item.icon, color: item.color, title: item.title, subtitle: item.subtitle)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        Text("Public records are provided for information only. Registry entries, dispatch feeds and indexes can lag and are supplied by agencies/registrants; an arrest or charge is not a conviction. Use this data lawfully — never to harass, threaten or intimidate.")
                             .font(.system(size: 11, weight: .regular, design: .rounded))
                             .foregroundStyle(Color.textFaint)
                             .padding(.top, 4)
@@ -195,8 +246,50 @@ struct RecordsHomeView: View {
                     .padding(.horizontal, 18)
                     .padding(.bottom, 28)
                 }
+                .scrollDismissesKeyboard(.interactively)
+            }
+            .navigationDestination(item: $store.recordsRoute) { route in
+                destination(for: route)
             }
             .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.textFaint)
+            TextField("Find a tool — court, deeds, 911 map, burn, saved…", text: $query, prompt: Text("Find a tool — court, deeds, 911 map, burn, saved…").foregroundColor(Color.textFaint))
+                .font(.system(size: 14, weight: .medium, design: .rounded))
+                .foregroundStyle(Color.textPrimary)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 14)).foregroundStyle(Color.textFaint)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear tool search")
+            }
+        }
+        .padding(.horizontal, 11)
+        .frame(height: 40)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.inkDeep))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Color.stroke, lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private func destination(for route: RecordRoute) -> some View {
+        switch route {
+        case .incidents: IncidentsView()
+        case .offenders: OffenderLookupView()
+        case .courts: CourtsView()
+        case .deeds: DeedsView()
+        case .property: PropertyLookupView()
+        case .burn: BurnPermitView()
+        case .imei: ImeiLookupView()
+        case .savedDocuments: SavedDocumentsView()
         }
     }
 }
@@ -219,6 +312,7 @@ struct OffenderLookupView: View {
     @State private var dacRecords: [DacRecord] = []
     @State private var camera: MapCameraPosition = .automatic
     @State private var selectedPin: OffenderPin?
+    @State private var searched = false
 
     var body: some View {
         ZStack {
@@ -233,6 +327,7 @@ struct OffenderLookupView: View {
                     .pickerStyle(.segmented)
                     .onChange(of: mode) { _, _ in
                         error = nil; message = ""; pins = []; sbiRecords = []; dacRecords = []
+                        sbiTotal = 0; dacTotal = 0; searched = false
                     }
                     VStack(spacing: 10) {
                         FormField(title: mode == 0 ? "Location — address, city or ZIP" : "Person's name (e.g. John Smith or Smith, John)",
@@ -352,26 +447,30 @@ struct OffenderLookupView: View {
                             Text("NC DAC OFFENDER PUBLIC INFORMATION · \(dacRecords.count) OF \(dacTotal) MATCHES")
                                 .font(.system(size: 10, weight: .heavy, design: .rounded)).tracking(1.2).foregroundStyle(Color.textMuted).padding(.top, 4)
                             ForEach(dacRecords) { rec in
-                                DacRecordCard(record: rec)
+                                NavigationLink {
+                                    DacDetailView(record: rec)
+                                } label: {
+                                    DacRecordCard(record: rec)
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
                         AskAIButton(title: "Ask AI Lawyer about these criminal records") {
                             store.openAI(label: "NC criminal records — “\(query)” · \(sbiRecords.count) registry + \(dacRecords.count) DAC record(s)", context: offenderContext())
                         }
-                    } else if !busy && error == nil && !query.isEmpty {
+                    } else if searched && !busy && error == nil && !query.trimmingCharacters(in: .whitespaces).isEmpty {
                         StatusBanner(kind: "warn", title: "No records shown", subtitle: "Try a different spelling or just the last name. NC SBI has a registry of registered sex offenders; NC DAC covers adult correction records. Court case files are in the Courts tool (eCourts).")
                     }
                 }
                 .padding(.horizontal, 18)
                 .padding(.bottom, 28)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .navigationTitle("Offenders & Records")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $selectedPin) { pin in
-            NavigationStack {
-                OffenderDetailView(srn: pin.srn, fallbackName: pin.name, distance: pin.distance, preloaded: pin.detail, isSheet: true)
-            }
+        .navigationDestination(item: $selectedPin) { pin in
+            OffenderDetailView(srn: pin.srn, fallbackName: pin.name, distance: pin.distance, preloaded: pin.detail)
         }
     }
 
@@ -399,9 +498,12 @@ struct OffenderLookupView: View {
         guard !text.isEmpty else { return }
         busy = true
         error = nil
+        searched = false
         pins = []
         sbiRecords = []
         dacRecords = []
+        sbiTotal = 0
+        dacTotal = 0
         message = ""
         Task { @MainActor in
             do {
@@ -426,6 +528,7 @@ struct OffenderLookupView: View {
             } catch {
                 self.error = error.localizedDescription
             }
+            searched = true
             busy = false
         }
     }
@@ -490,6 +593,7 @@ struct OffenderDetailView: View {
     var distance: Double? = nil
     var preloaded: OffenderDetail? = nil
     var isSheet: Bool = false
+    @EnvironmentObject private var store: SherlockStore
     @Environment(\.dismiss) private var dismiss
     @State private var detail: OffenderDetail?
     @State private var loading = false
@@ -532,6 +636,12 @@ struct OffenderDetailView: View {
                                 Label("Open official registry record", systemImage: "arrow.up.right.square").font(.system(size: 13.5, weight: .bold, design: .rounded)).foregroundStyle(Color(hex: 0x60A5FA))
                             }
                         }
+                        DocumentActions(title: "Save full registry record", text: registryReport(d),
+                                        filenameHint: "SBI registry \(d.srn.isEmpty ? d.name : d.srn)",
+                                        remoteURL: d.detailURL, remoteLabel: "Download official record")
+                        AskAIButton(title: "Ask AI Lawyer about this record") {
+                            store.openAI(label: "NC SBI registry — \(d.name) (SRN \(d.srn))", context: registryReport(d))
+                        }
                         Text("Registry entries are supplied by registrants and agencies and may lag; verify with the sheriff's office. Use this public-safety information lawfully — never to harass, threaten or intimidate.")
                             .font(.system(size: 11, weight: .regular, design: .rounded)).foregroundStyle(Color.textFaint)
                     } else if loading {
@@ -562,6 +672,31 @@ struct OffenderDetailView: View {
             do { detail = try await OffenderService.detail(srn: srn) } catch { self.error = error.localizedDescription }
             loading = false
         }
+    }
+
+    private func registryReport(_ d: OffenderDetail) -> String {
+        var lines = ["NC SBI SEX OFFENDER REGISTRY RECORD", "Name: \(d.name.isEmpty ? fallbackName : d.name)", "SRN: \(d.srn)"]
+        let rows: [(String, String)] = [("Age", d.age), ("Birth date", d.birthDate), ("Sex", d.sex), ("Race", d.race), ("Height", d.height), ("Weight", d.weight),
+                                        ("Hair", d.hair), ("Eyes", d.eyes), ("Address", d.fullAddress), ("Registration status", d.registrationStatus),
+                                        ("Registration type", d.registrationType), ("Registered", d.registrationDate), ("Last address verified", d.lastVerified),
+                                        ("Registering sheriff", d.sheriff), ("Minimum registration period", d.minPeriod), ("Aliases", d.aliases),
+                                        ("Scars / marks / tattoos", d.marks), ("Violations", d.violations)]
+        for (k, v) in rows where !v.isEmpty { lines.append("\(k): \(v)") }
+        if distance != nil || d.distanceMiles != nil, let dist = d.distanceMiles ?? distance {
+            lines.append(String(format: "Distance from searched location: %.2f miles", dist))
+        }
+        lines.append("Charges & convictions (\(d.offenses.count)):")
+        if d.offenses.isEmpty { lines.append("- No conviction information is published on this registry record.") }
+        for (i, off) in d.offenses.enumerated() {
+            lines.append("\(i + 1). \(off.description.isEmpty ? "Offense" : off.description)\(off.statute.isEmpty ? "" : " · N.C.G.S. § \(off.statute)")")
+            let detail: [(String, String)] = [("Offense date", off.offenseDate), ("Conviction date", off.convictionDate), ("County / state", off.county),
+                                              ("Release date", off.releaseDate), ("Probation", off.probation), ("Confinement", off.confinement),
+                                              ("Victim's age", off.victimAge), ("Offender's age at offense", off.offenderAge)]
+            for (k, v) in detail where !v.isEmpty { lines.append("   \(k): \(v)") }
+        }
+        lines.append("Official registry record: \(d.detailURL)")
+        lines.append("Registry entries are supplied by registrants and agencies and may lag; verify with the sheriff's office. An arrest/charge is not a conviction. Use lawfully — never to harass, threaten or intimidate.")
+        return lines.joined(separator: "\n")
     }
 
     private func header(_ d: OffenderDetail) -> some View {
@@ -693,6 +828,7 @@ struct PropertyLookupView: View {
                 .padding(.horizontal, 18)
                 .padding(.bottom, 28)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .navigationTitle("Property & Utilities")
         .navigationBarTitleDisplayMode(.inline)
@@ -779,9 +915,18 @@ struct ImeiLookupView: View {
                 .padding(.horizontal, 18)
                 .padding(.bottom, 28)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .navigationTitle("IMEI Lookup")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { dismissKeyboard() }
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.gold)
+            }
+        }
     }
 
     private func pillColor(_ label: String) -> Color {
@@ -850,15 +995,15 @@ struct CourtsView: View {
                             }
                             if !result.ncAppellate.isEmpty {
                                 sectionLabel("NC APPELLATE COURTS — DOCKETS & DOCUMENTS")
-                                ForEach(result.ncAppellate) { h in hitCard(h) }
+                                ForEach(result.ncAppellate) { h in caseLink(h) }
                             }
                             if !result.opinions.isEmpty {
                                 sectionLabel("COURTLISTENER — CASE LAW OPINIONS")
-                                ForEach(result.opinions) { h in hitCard(h) }
+                                ForEach(result.opinions) { h in caseLink(h) }
                             }
                             if !result.dockets.isEmpty {
                                 sectionLabel("COURTLISTENER — DOCKETS & RECAP CASE DOCUMENTS")
-                                ForEach(result.dockets) { h in hitCard(h) }
+                                ForEach(result.dockets) { h in caseLink(h) }
                             }
                         }
                         StatusBanner(kind: "info", title: "Trial-court records & case documents", subtitle: "Felony/misdemeanor cases, citations, civil filings and filed documents live in the official NC eCourts Portal (portal-nc.tylertech.cloud/Portal) and at the Clerk of Superior Court. An arrest or charge is not a conviction — only a court decides guilt.")
@@ -867,6 +1012,7 @@ struct CourtsView: View {
                 .padding(.horizontal, 18)
                 .padding(.bottom, 28)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .navigationTitle("Court Cases")
         .navigationBarTitleDisplayMode(.inline)
@@ -876,6 +1022,15 @@ struct CourtsView: View {
         Text(text).font(.system(size: 10, weight: .heavy, design: .rounded)).tracking(1.2).foregroundStyle(Color(hex: 0x60A5FA)).padding(.top, 4)
     }
 
+    private func caseLink(_ h: CourtHit) -> some View {
+        NavigationLink {
+            CourtCaseDetailView(hit: h)
+        } label: {
+            hitCard(h)
+        }
+        .buttonStyle(.plain)
+    }
+
     private func hitCard(_ h: CourtHit) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(h.title).font(.system(size: 14.5, weight: .bold, design: .rounded)).foregroundStyle(Color.textPrimary).fixedSize(horizontal: false, vertical: true)
@@ -883,17 +1038,13 @@ struct CourtsView: View {
                 .font(.system(size: 11.5, weight: .semibold, design: .rounded)).foregroundStyle(Color.gold)
             if !h.citation.isEmpty { Text("Citations: \(h.citation)").font(.system(size: 11.5, weight: .medium, design: .rounded)).foregroundStyle(Color.textMuted) }
             if !h.snippet.isEmpty { Text(h.snippet).font(.system(size: 12.5, weight: .medium, design: .rounded)).foregroundStyle(Color.textSoft).fixedSize(horizontal: false, vertical: true) }
-            HStack(spacing: 14) {
-                if let url = URL(string: h.url), !h.url.isEmpty {
-                    Link(destination: url) { Label("Open case", systemImage: "arrow.up.right.square").font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(Color(hex: 0x60A5FA)) }
-                }
-                if let url = URL(string: h.docketSheetURL), !h.docketSheetURL.isEmpty {
-                    Link(destination: url) { Label("Docket sheet", systemImage: "doc.text").font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(Color(hex: 0x60A5FA)) }
-                }
-                if let url = URL(string: h.ordersURL), !h.ordersURL.isEmpty {
-                    Link(destination: url) { Label("Orders", systemImage: "list.bullet").font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(Color(hex: 0x60A5FA)) }
-                }
+            HStack(spacing: 5) {
+                Text("Full details, case documents & downloads")
+                    .font(.system(size: 11.5, weight: .bold, design: .rounded)).foregroundStyle(Color.gold)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.textFaint)
             }
+            .padding(.top, 2)
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading).card(radius: 13, fill: Color.surface2)
     }
@@ -970,11 +1121,11 @@ struct DeedsView: View {
                                     Label("Remove", systemImage: "trash").font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(Color(hex: 0xFCA5A5))
                                 }.buttonStyle(.plain)
                             }
-                            Spacer()
-                            if let url = URL(string: portal.url) {
-                                Link(destination: url) {
-                                    Label("Open official site", systemImage: "arrow.up.right.square").font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(Color(hex: 0x60A5FA))
-                                }
+                            Spacer(minLength: 0)
+                        }
+                        if let url = URL(string: portal.url) {
+                            Link(destination: url) {
+                                Label("Open official Register of Deeds site", systemImage: "arrow.up.right.square").font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(Color(hex: 0x60A5FA))
                             }
                         }
                         Text(portal.note).font(.system(size: 11.5, weight: .medium, design: .rounded)).foregroundStyle(Color.textMuted).fixedSize(horizontal: false, vertical: true)
@@ -984,10 +1135,10 @@ struct DeedsView: View {
                     if portal.live {
                         VStack(spacing: 10) {
                             FormField(title: "Person's name", placeholder: "e.g. Smith, John or John Smith", text: $query, keyboard: .default, capitalization: .words)
+                            FormField(title: "First name (optional)", placeholder: "optional — helps narrow common last names", text: $firstName, capitalization: .words)
                             HStack(spacing: 8) {
-                                FormField(title: "First name (optional)", placeholder: "optional", text: $firstName, capitalization: .words)
-                                FormField(title: "From (MM/DD/YYYY)", placeholder: "optional", text: $dateFrom, keyboard: .numbersAndPunctuation, capitalization: .never)
-                                FormField(title: "To (MM/DD/YYYY)", placeholder: "optional", text: $dateTo, keyboard: .numbersAndPunctuation, capitalization: .never)
+                                FormField(title: "From date", placeholder: "MM/DD/YYYY", text: $dateFrom, keyboard: .numbersAndPunctuation, capitalization: .never)
+                                FormField(title: "To date", placeholder: "MM/DD/YYYY", text: $dateTo, keyboard: .numbersAndPunctuation, capitalization: .never)
                             }
                             HStack {
                                 Text("Index type").font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(Color.textMuted)
@@ -1028,19 +1179,15 @@ struct DeedsView: View {
                                 AskAIButton(title: "Ask AI Lawyer about these records") {
                                     store.openAI(label: "Register of Deeds — \(portal.name) — “\(result.query)”", context: result.contextText())
                                 }
+                                DocumentActions(title: "Save search report", text: deedSearchReport(result, portal: portal),
+                                                filenameHint: "Deed search \(result.query)")
                                 ForEach(result.rows) { row in
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        HStack(alignment: .firstTextBaseline) {
-                                            Text(row.title).font(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(Color.textPrimary)
-                                            Spacer(minLength: 4)
-                                            if row.flagged {
-                                                Text("LIVING WILL / POA").font(.system(size: 8.5, weight: .heavy, design: .rounded)).foregroundStyle(Color.gold)
-                                                    .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(Color.gold.opacity(0.15)))
-                                            }
-                                        }
-                                        Text(row.detail).font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(Color.textSoft).fixedSize(horizontal: false, vertical: true)
+                                    NavigationLink {
+                                        DeedDetailView(portal: portal, row: row, query: result.query)
+                                    } label: {
+                                        deedRowCard(row)
                                     }
-                                    .padding(12).frame(maxWidth: .infinity, alignment: .leading).card(radius: 13, fill: Color.surface2)
+                                    .buttonStyle(.plain)
                                 }
                             }
                         } else {
@@ -1055,6 +1202,7 @@ struct DeedsView: View {
                 .padding(.horizontal, 18)
                 .padding(.bottom, 28)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .navigationTitle("Register of Deeds")
         .navigationBarTitleDisplayMode(.inline)
@@ -1081,6 +1229,40 @@ struct DeedsView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    private func deedRowCard(_ row: DeedRow) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(row.title).font(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(Color.textPrimary).multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                if row.flagged {
+                    Text("LIVING WILL / POA").font(.system(size: 8.5, weight: .heavy, design: .rounded)).foregroundStyle(Color.gold)
+                        .padding(.horizontal, 6).padding(.vertical, 2).background(Capsule().fill(Color.gold.opacity(0.15)))
+                }
+            }
+            Text(row.detail).font(.system(size: 12, weight: .medium, design: .rounded)).foregroundStyle(Color.textSoft).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 5) {
+                Text("Full index entry, save & share")
+                    .font(.system(size: 11.5, weight: .bold, design: .rounded)).foregroundStyle(Color.gold)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.textFaint)
+            }
+            .padding(.top, 2)
+        }
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading).card(radius: 13, fill: Color.surface2)
+    }
+
+    private func deedSearchReport(_ res: DeedSearchResult, portal: DeedPortal) -> String {
+        var lines = ["REGISTER OF DEEDS SEARCH REPORT", "Portal: \(portal.name) (\(portal.subtitle))", "Search: “\(res.query)”" + (res.nameFirst.isEmpty ? "" : " · first name \(res.nameFirst)"),
+                     "Living wills / advance directives filter: \(res.filterAdvance ? "on" : "off"); total index matches: \(res.total); rows shown: \(res.rows.count)"]
+        if !res.message.isEmpty { lines.append("Portal message: " + String(res.message.prefix(300))) }
+        for (i, r) in res.rows.enumerated() {
+            lines.append("\(i + 1). \(r.title) — \(r.detail)")
+        }
+        if !portal.url.isEmpty { lines.append("Official portal: \(portal.url)") }
+        lines.append("Index entries are not the recorded document image or full text; certified copies come from the Register of Deeds. A living will / advance directive can be revoked — confirm current wishes with the family, attending physician and the Register of Deeds.")
+        return lines.joined(separator: "\n")
     }
 
     private func normDate(_ text: String) -> String {
@@ -1167,7 +1349,10 @@ struct DeedPortalEditorView: View {
 
 struct BurnPermitView: View {
     @State private var address = ""
-    @State private var fields: [String: String] = [:]
+    @State private var fields: [String: String] = {
+        let d = BurnPermitService.availableDates()
+        return ["datestart": d.first ?? "", "dateend": d[min(2, max(0, d.count - 1))]]
+    }()
     @State private var materials: Set<String> = ["leaves"]
     @State private var cert = false
     @State private var loc: BurnLocation?
@@ -1198,10 +1383,26 @@ struct BurnPermitView: View {
                 .padding(.horizontal, 18)
                 .padding(.bottom, 28)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .navigationTitle("Burn Permits")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { dismissKeyboard() }
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.gold)
+            }
+        }
         .task { await loadDates() }
+        .onChange(of: address) { _, _ in
+            if loc != nil {
+                loc = nil
+                result = nil
+                error = nil
+            }
+        }
     }
 
     private func card<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -1343,6 +1544,8 @@ struct BurnPermitView: View {
                     Link(destination: url) { Label(link.label, systemImage: "arrow.up.right.square").font(.system(size: 12.5, weight: .bold, design: .rounded)).foregroundStyle(Color(hex: 0x60A5FA)) }
                 }
             }
+            DocumentActions(title: "Save permit confirmation", text: permitReport(res),
+                            filenameHint: "Burn permit \(res.permitNumber.isEmpty ? "request" : res.permitNumber)")
             Text("Issued by the N.C. Forest Service online burning-permit system. Keep the permit (and any email confirmation) with you while burning, follow the permit dates and never leave a fire unattended.").font(.system(size: 11, weight: .medium, design: .rounded)).foregroundStyle(Color.textMuted)
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading).card(radius: 16)
@@ -1372,6 +1575,28 @@ struct BurnPermitView: View {
          "Clear a control line to bare mineral soil around the pile, keep water and tools ready, and stay with the fire until it is completely out.",
          "Inside a city or town, check local rules — the municipal office or Rowan County Fire Marshal may require a local permit or ban burning.",
          "A permit does not relieve you of liability for damage or of following air-quality and fire laws."]
+    }
+
+    private func permitReport(_ res: BurnPermitResult) -> String {
+        var lines = ["N.C. FOREST SERVICE BURN PERMIT REQUEST", "Status: \(res.status)"]
+        if !res.permitNumber.isEmpty { lines.append("Permit number: \(res.permitNumber)") }
+        if !res.message.isEmpty { lines.append("Response: \(res.message)") }
+        if let loc {
+            lines.append("Burn location: \(loc.address) — \(loc.county) County, \(loc.state) (verified in NC)")
+        }
+        let filled: [(String, String)] = [("Burn address", fields["street"] ?? ""), ("Town / city", fields["town"] ?? ""), ("ZIP", fields["zipcode"] ?? ""),
+                                          ("Start date", fields["datestart"] ?? ""), ("End date", fields["dateend"] ?? ""), ("Acres", fields["acres"] ?? ""),
+                                          ("Permittee first name", fields["first_name"] ?? ""), ("Permittee last name", fields["last_name"] ?? ""),
+                                          ("Email", fields["email"] ?? ""), ("Phone", fields["phone"] ?? ""), ("Nearest community", fields["community"] ?? ""),
+                                          ("Miles from landmark", fields["miles"] ?? ""), ("Landmark / road", fields["landmark"] ?? ""), ("Comments", fields["comments"] ?? "")]
+        for (k, v) in filled where !v.isEmpty { lines.append("\(k): \(v)") }
+        lines.append("Materials: " + BurnPermitService.materials.filter { materials.contains($0.key) }.map { $0.label }.joined(separator: "; "))
+        lines.append("Certification accepted: \(cert ? "yes" : "no")")
+        if !res.responseText.isEmpty { lines.append("Official response (\(res.responseURL)):\n\(String(res.responseText.prefix(3000)))") }
+        for l in res.links { lines.append("\(l.label): \(l.url)") }
+        if !res.errors.isEmpty { lines.append("Errors: " + res.errors.joined(separator: "; ")) }
+        lines.append("Issued by the N.C. Forest Service online burning-permit system. Follow the permit dates, burn only plant growth, never leave a fire unattended, and check local burn bans. A permit does not relieve liability.")
+        return lines.joined(separator: "\n")
     }
 
     private func binding(_ key: String) -> Binding<String> {

@@ -16,6 +16,7 @@ struct HuntingView: View {
                     liveSection
                 }
                 .padding(.horizontal, 20)
+                .padding(.top, 4)
                 .padding(.bottom, 28)
                 .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity)
@@ -83,20 +84,26 @@ struct HuntingView: View {
 
     private var progressCard: some View {
         VStack(spacing: 14) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .center, spacing: 10) {
                 Text("\(store.results.count)")
                     .font(.system(size: 44, weight: .heavy, design: .rounded))
                     .foregroundStyle(Color.textPrimary)
                     .monospacedDigit()
                     .contentTransition(.numericText())
-                Text(store.isUsernameMode ? "of \(store.totalSites) checks (sites + related)" : "of \(store.totalSites) checks run")
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.textMuted)
-                Spacer(minLength: 4)
-                Text(clockText(store.elapsed))
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.textSoft)
-                    .monospacedDigit()
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(store.isUsernameMode ? "of \(store.totalSites) checks (sites + related)" : "of \(store.totalSites) checks run")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 4) {
+                        Image(systemName: "clock").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.gold)
+                        Text("Elapsed \(clockText(store.elapsed))")
+                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.textSoft)
+                            .monospacedDigit()
+                    }
+                }
+                Spacer(minLength: 0)
             }
 
             GeometryReader { geometry in
@@ -123,6 +130,7 @@ struct HuntingView: View {
                 Text(store.cancelRequested ? "Wrapping up collected results…" : (store.isUsernameMode ? "Probing sites in parallel — found profiles float to the top" : "Running live lookups in parallel — results stream in as they finish"))
                     .font(.system(size: 12.5, weight: .medium, design: .rounded))
                     .foregroundStyle(Color.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
         }
@@ -134,7 +142,10 @@ struct HuntingView: View {
 
     private var statsRow: some View {
         let counts = store.counts
-        return HStack(spacing: 10) {
+        return LazyVGrid(
+            columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+            spacing: 10
+        ) {
             StatTile(value: "\(counts.claimed)", caption: store.claimedTitle, tint: .mint)
             StatTile(value: "\(counts.available)", caption: store.availableTitle, tint: .slate)
             StatTile(value: "\(counts.issues)", caption: store.issuesTitle, tint: .amber)
@@ -173,12 +184,9 @@ struct HuntingView: View {
             } else {
                 LazyVStack(spacing: 8) {
                     ForEach(store.visibleResults) { result in
-                        Button {
+                        ResultRow(result: result, showContext: !store.isUsernameMode || result.label != nil) {
                             selectedResult = result
-                        } label: {
-                            ResultRow(result: result, showContext: !store.isUsernameMode || result.label != nil)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
             }

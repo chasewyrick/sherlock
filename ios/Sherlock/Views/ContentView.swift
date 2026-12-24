@@ -6,7 +6,7 @@ struct ContentView: View {
     @EnvironmentObject private var store: SherlockStore
 
     var body: some View {
-        TabView {
+        TabView(selection: $store.selectedTab) {
             SearchTab()
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
                 .tag(0)
