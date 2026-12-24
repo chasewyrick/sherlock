@@ -1,0 +1,319 @@
+name: Upload to TestFlight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never run two uploads at once; queue instead of cancelling an upload in progress.
+concurrency:
+  group: sherlock-ios-testflight
+  cancel-in-progress: false
+
+env:
+  APPLE_BUNDLE_ID: com.chasewyrick.sherlock
+  MARKETING_VERSION: 1.0.0
+
+jobs:
+  testflight:
+    name: Archive, sign and upload Sherlock to TestFlight
+    # macOS 26 image (Xcode 26 / iOS 26 SDK, required by App Store Connect since April 2026).
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      HAS_APPLE_KEY: ${{ secrets.APPLE_API_KEY_P8 != '' }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_ISSUER_ID: ${{ secrets.APPLE_ISSUER_ID }}
+      APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+      APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Require Apple App Store Connect API key secrets
+        if: env.HAS_APPLE_KEY != 'true'
+        run: |
+          echo "::error::TestFlight upload needs repository secrets APPLE_API_KEY_P8, APPLE_KEY_ID, APPLE_ISSUER_ID and APPLE_TEAM_ID (Settings -> Secrets and variables -> Actions)."
+          exit 1
+
+      - name: Select latest available Xcode
+        run: |
+          echo "Available Xcode versions:"
+          find /Applications -maxdepth 1 -name 'Xcode*.app' -print 2>/dev/null | sort -V || true
+          LATEST_XCODE=$(find /Applications -maxdepth 1 -name 'Xcode*.app' -print 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$LATEST_XCODE" ]; then
+            echo "Selecting: $LATEST_XCODE"
+            sudo xcode-select -s "$LATEST_XCODE"
+          fi
+          xcodebuild -version
+          echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+
+      - name: Engine self-test (Swift engine against local fixtures)
+        run: |
+          python3 -m py_compile ios/scripts/fixture_server.py
+          mkdir -p ios/build
+          xcrun swiftc -O -o ios/build/engine_selftest \
+            ios/Sherlock/Models/Models.swift \
+            ios/Sherlock/Services/SherlockEngine.swift \
+            ios/scripts/EngineSelftest.swift
+          ./ios/build/engine_selftest
+
+      - name: Preflight - check bundle ID and App Store Connect app record
+        id: preflight
+        env:
+          BUNDLE_ID: ${{ env.APPLE_BUNDLE_ID }}
+        run: |
+          set -euo pipefail
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${APPLE_KEY_ID}.p8"
+          export KEY_PATH
+          printf '%s' "$APPLE_API_KEY_P8" > "$KEY_PATH"
+          chmod 600 "$KEY_PATH"
+          python3 -m venv "$RUNNER_TEMP/ascvenv"
+          "$RUNNER_TEMP/ascvenv/bin/pip" install --quiet --upgrade pip pyjwt cryptography
+          "$RUNNER_TEMP/ascvenv/bin/python" - <<'PY'
+          import json, os, time, urllib.error, urllib.parse, urllib.request
+          import jwt
+
+          key_pem = open(os.environ["KEY_PATH"], "r", encoding="utf-8").read()
+          issuer = os.environ["APPLE_ISSUER_ID"]
+          key_id = os.environ["APPLE_KEY_ID"]
+          bundle_id = os.environ["BUNDLE_ID"]
+
+          def token():
+              now = int(time.time())
+              return jwt.encode(
+                  {"iss": issuer, "iat": now, "exp": now + 900, "aud": "appstoreconnect-v1"},
+                  key_pem, algorithm="ES256", headers={"kid": key_id, "typ": "JWT"},
+              )
+
+          def call(method, path, body=None):
+              data = json.dumps(body).encode("utf-8") if body is not None else None
+              req = urllib.request.Request(
+                  "https://api.appstoreconnect.apple.com/v1/" + path, data=data, method=method,
+                  headers={"Authorization": "Bearer " + token(), "Accept": "application/json", "Content-Type": "application/json"},
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return r.status, json.loads(r.read().decode("utf-8") or "{}")
+              except urllib.error.HTTPError as e:
+                  raw = e.read().decode("utf-8", "replace")
+                  try:
+                      return e.code, json.loads(raw)
+                  except Exception:
+                      return e.code, {"raw": raw[:800]}
+
+          def fail(msg, status=None, payload=None):
+              print("::error::" + msg)
+              if status is not None:
+                  print("HTTP", status, str(payload)[:700])
+              raise SystemExit(1)
+
+          # 1. Bundle ID ---------------------------------------------------------
+          st, payload = call("GET", "bundleIds?" + urllib.parse.urlencode({"filter[identifier]": bundle_id}))
+          if st != 200:
+              msg = "App Store Connect API rejected the request (check APPLE_ISSUER_ID / APPLE_KEY_ID / APPLE_API_KEY_P8 and the key's role)."
+              if st in (401, 403):
+                  fail(msg, st, payload)
+              fail("Bundle ID lookup failed.", st, payload)
+          bundles = payload.get("data", [])
+          if bundles:
+              print("Bundle ID already registered:", bundle_id, "resource", bundles[0]["id"])
+          else:
+              print("Registering bundle ID", bundle_id, "...")
+              st, created = call("POST", "bundleIds", {"data": {"type": "bundleIds", "attributes": {
+                  "identifier": bundle_id, "name": "Sherlock", "platform": "IOS", "seedId": os.environ["APPLE_TEAM_ID"],
+              }}})
+              if st not in (200, 201):
+                  fail("Could not register bundle ID " + bundle_id + " automatically; register it in the Apple Developer portal.", st, created)
+              print("Registered bundle ID resource", created.get("data", {}).get("id"))
+
+          # 2. App Store Connect app record -------------------------------------
+          st, payload = call("GET", "apps?" + urllib.parse.urlencode({"filter[bundleId]": bundle_id, "limit": 10}))
+          apps = payload.get("data", []) if isinstance(payload, dict) else []
+          app_id = ""
+          if st == 200 and apps:
+              attrs = apps[0].get("attributes", {})
+              app_id = apps[0]["id"]
+              print("App record:", attrs.get("name"), "| bundleId:", attrs.get("bundleId"), "| sku:", attrs.get("sku"), "| id:", app_id)
+          else:
+              print("No App Store Connect app record found for", bundle_id)
+              st_all, all_apps = call("GET", "apps?" + urllib.parse.urlencode({"limit": 200, "fields[apps]": "name,bundleId,sku"}))
+              for a in (all_apps.get("data", []) if isinstance(all_apps, dict) else [])[:20]:
+                  at = a.get("attributes", {})
+                  print("  team app:", at.get("name"), "|", at.get("bundleId"), "|", at.get("sku"))
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write("app_id=" + app_id + "\n")
+              f.write("app_exists=" + ("true" if app_id else "false") + "\n")
+          PY
+
+      - name: Report missing App Store Connect app record
+        if: steps.preflight.outputs.app_exists != 'true'
+        run: |
+          echo "::error::Cannot upload to TestFlight yet: create the app record once in App Store Connect (Apps -> + -> New App -> iOS, name e.g. 'Sherlock Username Finder', bundle ID com.chasewyrick.sherlock, any SKU), then re-run this workflow."
+          exit 1
+
+      - name: Regenerate app icon (best effort)
+        run: |
+          python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet --user pillow || true
+          python3 desktop/scripts/make_icons.py || true
+
+      - name: Archive, export App Store build and upload to TestFlight
+        env:
+          APP_ID: ${{ steps.preflight.outputs.app_id }}
+        run: |
+          set -euo pipefail
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${APPLE_KEY_ID}.p8"
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          printf '%s' "$APPLE_API_KEY_P8" > "$KEY_PATH"
+          chmod 600 "$KEY_PATH"
+          cp "$KEY_PATH" "$HOME/.appstoreconnect/private_keys/AuthKey_${APPLE_KEY_ID}.p8"
+          chmod 600 "$HOME/.appstoreconnect/private_keys/AuthKey_${APPLE_KEY_ID}.p8"
+
+          BUILD_NUMBER="$(date -u +%s)"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          echo "TestFlight build number: $BUILD_NUMBER (marketing version $MARKETING_VERSION)"
+          echo "Xcode: $(xcodebuild -version | tr '\n' ' ')"
+          echo "altool: $(xcrun --find altool 2>/dev/null || echo not-found)"
+
+          BUILD_DIR="ios/build/testflight"
+          rm -rf "$BUILD_DIR"
+          mkdir -p "$BUILD_DIR"
+
+          xcodebuild archive \
+            -project ios/Sherlock.xcodeproj \
+            -scheme Sherlock \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$BUILD_DIR/Sherlock.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$APPLE_KEY_ID" \
+            -authenticationKeyIssuerID "$APPLE_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            MARKETING_VERSION="$MARKETING_VERSION"
+
+          cat > "$BUILD_DIR/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>teamID</key>
+            <string>${APPLE_TEAM_ID}</string>
+            <key>stripSwiftSymbols</key>
+            <true/>
+            <key>uploadSymbols</key>
+            <true/>
+            <key>compileBitcode</key>
+            <false/>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+          </dict>
+          </plist>
+          EOF
+
+          if ! xcodebuild -exportArchive \
+            -archivePath "$BUILD_DIR/Sherlock.xcarchive" \
+            -exportPath "$BUILD_DIR/export" \
+            -exportOptionsPlist "$BUILD_DIR/ExportOptions.plist" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY_PATH" \
+            -authenticationKeyID "$APPLE_KEY_ID" \
+            -authenticationKeyIssuerID "$APPLE_ISSUER_ID"; then
+            echo "app-store-connect export failed; retrying with legacy app-store method"
+            sed -i '' 's/<string>app-store-connect<\/string>/<string>app-store<\/string>/' "$BUILD_DIR/ExportOptions.plist"
+            rm -rf "$BUILD_DIR/export"
+            xcodebuild -exportArchive \
+              -archivePath "$BUILD_DIR/Sherlock.xcarchive" \
+              -exportPath "$BUILD_DIR/export" \
+              -exportOptionsPlist "$BUILD_DIR/ExportOptions.plist" \
+              -allowProvisioningUpdates \
+              -authenticationKeyPath "$KEY_PATH" \
+              -authenticationKeyID "$APPLE_KEY_ID" \
+              -authenticationKeyIssuerID "$APPLE_ISSUER_ID"
+          fi
+
+          IPA="$BUILD_DIR/export/Sherlock.ipa"
+          test -f "$IPA"
+          ls -lh "$IPA"
+          cp "$IPA" "$BUILD_DIR/Sherlock-TestFlight.ipa"
+          shasum -a 256 "$IPA" | tee "$BUILD_DIR/Sherlock-TestFlight.sha256"
+
+          echo "Uploading $IPA to App Store Connect / TestFlight ..."
+          xcrun altool --upload-app --type ios --file "$IPA" \
+            --apiKey "$APPLE_KEY_ID" --apiIssuer "$APPLE_ISSUER_ID" --verbose
+
+      - name: Wait for App Store Connect processing
+        if: success()
+        env:
+          APP_ID: ${{ steps.preflight.outputs.app_id }}
+        run: |
+          set -uo pipefail
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${APPLE_KEY_ID}.p8"
+          export KEY_PATH
+          "$RUNNER_TEMP/ascvenv/bin/python" - <<'PY'
+          import json, os, time, urllib.error, urllib.parse, urllib.request
+          import jwt
+
+          key_pem = open(os.environ["KEY_PATH"], "r", encoding="utf-8").read()
+          issuer, key_id = os.environ["APPLE_ISSUER_ID"], os.environ["APPLE_KEY_ID"]
+          app_id, build_number = os.environ["APP_ID"], os.environ["BUILD_NUMBER"]
+
+          def call(path):
+              now = int(time.time())
+              token = jwt.encode({"iss": issuer, "iat": now, "exp": now + 900, "aud": "appstoreconnect-v1"},
+                                 key_pem, algorithm="ES256", headers={"kid": key_id, "typ": "JWT"})
+              req = urllib.request.Request("https://api.appstoreconnect.apple.com/v1/" + path,
+                                           headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return r.status, json.loads(r.read().decode("utf-8") or "{}")
+              except urllib.error.HTTPError as e:
+                  return e.code, {"raw": e.read().decode("utf-8", "replace")[:500]}
+
+          deadline = time.time() + 20 * 60
+          last = None
+          while True:
+              query = urllib.parse.urlencode({"filter[app]": app_id, "sort": "-uploadedDate", "limit": 10,
+                                              "fields[builds]": "version,processingState,uploadedDate,expired"})
+              st, payload = call("builds?" + query)
+              state, build_id = None, None
+              if st == 200:
+                  for b in payload.get("data", []):
+                      if str(b.get("attributes", {}).get("version")) == str(build_number):
+                          state = b.get("attributes", {}).get("processingState")
+                          build_id = b.get("id")
+                          break
+              line = f"Build {build_number}: processingState={state or 'not listed yet'}"
+              if line != last:
+                  print(line)
+                  last = line
+              if state == "VALID":
+                  print(f"::notice::Build {build_number} ({os.environ['MARKETING_VERSION']}) is VALID and ready for TestFlight testers. Open App Store Connect -> TestFlight to add internal testers / groups.")
+                  raise SystemExit(0)
+              if state in ("FAILED", "INVALID"):
+                  print(f"::error::App Store Connect processing ended with state {state} for build {build_number}. Check the email from Apple / App Store Connect -> TestFlight for details.")
+                  raise SystemExit(1)
+              if time.time() > deadline:
+                  print(f"::warning::Build {build_number} was uploaded but is still processing after 20 minutes. Check App Store Connect -> TestFlight for its status.")
+                  raise SystemExit(0)
+              time.sleep(25)
+          PY
+
+      - name: Upload TestFlight IPA artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sherlock-TestFlight-ipa
+          path: |
+            ios/build/testflight/Sherlock-TestFlight.ipa
+            ios/build/testflight/Sherlock-TestFlight.sha256
+          if-no-files-found: ignore
+          retention-days: 30
