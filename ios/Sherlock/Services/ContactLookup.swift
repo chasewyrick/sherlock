@@ -124,6 +124,13 @@ enum ContactLookup {
         Date().timeIntervalSince(start)
     }
 
+    /// True when the task is cancelled or the UI asked to stop (keeps `await` out of boolean expressions).
+    @inline(__always)
+    private static func stopNow(_ isCancelled: @MainActor () -> Bool) async -> Bool {
+        if Task.isCancelled { return true }
+        return await isCancelled()
+    }
+
     // MARK: - Country calling codes
 
     private static func loadBundledCountryCodes() -> [String: [[String]]] {
@@ -568,7 +575,7 @@ enum ContactLookup {
                 group.addTask { await check() }
             }
             for await result in group {
-                if Task.isCancelled || await isCancelled() {
+                if await stopNow(isCancelled) {
                     group.cancelAll()
                     break
                 }
@@ -577,7 +584,7 @@ enum ContactLookup {
             }
         }
         // 11-13. Related people: Gravatar-linked GitHub account + Keybase proofs
-        if !(Task.isCancelled || await isCancelled()) {
+        if !(await stopNow(isCancelled)) {
             let related = await RelatedLookup.rows(forEmail: target, timeout: 8, isCancelled: isCancelled, onResult: onResult)
             collected.append(contentsOf: related)
         }
@@ -619,7 +626,7 @@ enum ContactLookup {
 
         var rows: [SiteResult] = []
         func emit(_ result: SiteResult) async -> Bool {
-            if Task.isCancelled || await isCancelled() { return false }
+            if await stopNow(isCancelled) { return false }
             rows.append(result)
             await onResult(result)
             return true
@@ -684,7 +691,7 @@ enum ContactLookup {
         let ep = endpoints
         var rows: [SiteResult] = []
         func emit(_ result: SiteResult) async -> Bool {
-            if Task.isCancelled || await isCancelled() { return false }
+            if await stopNow(isCancelled) { return false }
             rows.append(result)
             await onResult(result)
             return true
@@ -825,7 +832,7 @@ enum ContactLookup {
                              url: "https://duckduckgo.com/?q=%22\(encodedAddress)%22", source: "duckduckgo.com",
                              context: "Search DuckDuckGo for website pages mentioning this address")) else { return rows }
         // Related people nearby: public GitHub users who list this city/region as their location.
-        if !(Task.isCancelled || await isCancelled()) {
+        if !(await stopNow(isCancelled)) {
             let cityText = (address["city"] as? String) ?? (address["town"] as? String) ?? (address["village"] as? String)
                 ?? (address["municipality"] as? String) ?? (address["hamlet"] as? String) ?? ""
             let stateText = (address["state"] as? String) ?? ""
@@ -992,7 +999,7 @@ enum ContactLookup {
                 return (2, pair.0, pair.1)
             }
             for await (kind, main, extra) in group {
-                if Task.isCancelled || await isCancelled() {
+                if await stopNow(isCancelled) {
                     group.cancelAll()
                     break
                 }
@@ -1001,7 +1008,7 @@ enum ContactLookup {
                 if kind == 2 { abuseRow = extra }
             }
         }
-        if Task.isCancelled || await isCancelled() { return collected }
+        if await stopNow(isCancelled) { return collected }
         if let abuseRow {
             collected.append(abuseRow)
             await onResult(abuseRow)
@@ -1013,7 +1020,7 @@ enum ContactLookup {
         let webRow = row("Web pages (DuckDuckGo)", .info, label: "Search link",
                          url: "https://duckduckgo.com/?q=%22\(ip)%22", source: "duckduckgo.com",
                          context: "Search DuckDuckGo for website pages mentioning this IP address")
-        if !(Task.isCancelled || await isCancelled()) {
+        if !(await stopNow(isCancelled)) {
             collected.append(webRow)
             await onResult(webRow)
         }

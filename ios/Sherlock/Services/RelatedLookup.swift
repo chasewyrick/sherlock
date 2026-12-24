@@ -54,6 +54,12 @@ enum RelatedLookup {
 
     // MARK: - Helpers
 
+    @inline(__always)
+    private static func stopNow(_ isCancelled: @MainActor () -> Bool) async -> Bool {
+        if Task.isCancelled { return true }
+        return await isCancelled()
+    }
+
     private static func jsonObject(_ data: Data) -> [String: Any] {
         (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
@@ -122,7 +128,7 @@ enum RelatedLookup {
         let ghHeaders = ["X-GitHub-Api-Version": "2022-11-28"]
 
         func emit(_ row: SiteResult) async -> Bool {
-            if Task.isCancelled || await isCancelled() { return false }
+            if await stopNow(isCancelled) { return false }
             collected.append(row)
             await onResult(row)
             return true
@@ -334,7 +340,7 @@ enum RelatedLookup {
         let ep = ContactLookup.endpoints
 
         func emit(_ row: SiteResult) async -> Bool {
-            if Task.isCancelled || await isCancelled() { return false }
+            if await stopNow(isCancelled) { return false }
             collected.append(row)
             await onResult(row)
             return true
