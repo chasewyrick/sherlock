@@ -15,9 +15,11 @@ on:
 permissions:
   contents: read
 
-# Never run two uploads at once; queue instead of cancelling an upload in progress.
+# Never run two uploads on the same runner pool at once; queue instead of cancelling an upload.
+# The runner name is part of the group so a fallback runner (e.g. macos-15-intel) can be tried
+# while another pool is congested.
 concurrency:
-  group: sherlock-ios-testflight
+  group: sherlock-ios-testflight-${{ inputs.runner || 'default' }}
   cancel-in-progress: false
 
 env:
