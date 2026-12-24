@@ -28,6 +28,8 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Sherlock uses your location to center the live crime, 911 calls and police reports map on you and pick the closest live feeds. Your location stays on this device.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<!-- The site manifest contains a handful of legacy http:// sites; allow plain HTTP like the Sherlock CLI does. -->

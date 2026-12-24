@@ -1,6 +1,7 @@
 import CoreLocation
 import MapKit
 import SwiftUI
+import UIKit
 
 private func incidentColor(_ category: String) -> Color {
     switch category {
@@ -44,6 +45,11 @@ struct IncidentsView: View {
     @State private var note = ""
     @State private var selected: Incident?
     @State private var loadedOnce = false
+    @StateObject private var userLocation = UserLocationProvider()
+    @Environment(\.openURL) private var openURL
+    @State private var ipLocation: RadioLocation?
+    @State private var locationSummary = ""
+    @State private var waitingForLocation = false
 
     private var source: IncidentSource { IncidentsService.source(sourceID) }
 
@@ -107,7 +113,16 @@ struct IncidentsView: View {
         .task {
             guard !loadedOnce else { return }
             loadedOnce = true
+            requestDeviceLocation()
             await startNearest()
+        }
+        .onChange(of: userLocation.location) { _, newValue in
+            guard let loc = newValue else { return }
+            waitingForLocation = false
+            Task { await applyUserLocation(loc) }
+        }
+        .onChange(of: userLocation.errorMessage) { _, newValue in
+            if newValue != nil { waitingForLocation = false }
         }
     }
 
@@ -167,6 +182,44 @@ struct IncidentsView: View {
             }
             if !note.isEmpty {
                 Text(note).font(.system(size: 11, weight: .medium, design: .rounded)).foregroundStyle(Color.textFaint).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                Button {
+                    requestDeviceLocation()
+                } label: {
+                    Label(waitingForLocation ? "Locating you…" : (userLocation.location == nil ? "Center map on my location" : "Update my location"), systemImage: "location.fill")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color(hex: 0x38BDF8))
+                }
+                .buttonStyle(.plain)
+                .disabled(waitingForLocation)
+                Spacer(minLength: 4)
+                if userLocation.location != nil {
+                    Text("DEVICE LOCATION").font(.system(size: 9.5, weight: .heavy, design: .rounded))
+                        .foregroundStyle(Color(hex: 0x38BDF8))
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Capsule().fill(Color(hex: 0x38BDF8).opacity(0.14)))
+                }
+            }
+            if !locationSummary.isEmpty {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "location.circle.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(Color(hex: 0x38BDF8)).padding(.top, 1)
+                    Text(locationSummary).font(.system(size: 11.5, weight: .semibold, design: .rounded)).foregroundStyle(Color.textSoft).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(hex: 0x38BDF8).opacity(0.08)))
+            }
+            if let msg = userLocation.errorMessage {
+                StatusBanner(kind: "warn", title: "Device location unavailable", subtitle: msg)
+                if userLocation.authorizationStatus == .denied || userLocation.authorizationStatus == .restricted {
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    } label: {
+                        Label("Open Location Settings", systemImage: "gearshape.fill")
+                            .font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(Color.gold)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
         .padding(14)
@@ -247,12 +300,27 @@ struct IncidentsView: View {
                     }
                     .annotationTitles(.hidden)
                 }
+                if let ul = userLocation.location {
+                    Annotation("You", coordinate: ul.coordinate) {
+                        ZStack {
+                            Circle().fill(Color(hex: 0x38BDF8).opacity(0.24)).frame(width: 36, height: 36)
+                            Circle().fill(Color(hex: 0x38BDF8)).frame(width: 15, height: 15)
+                                .overlay(Circle().stroke(Color.white, lineWidth: 2))
+                        }
+                        .padding(4)
+                    }
+                    .annotationTitles(.hidden)
+                }
             }
             .frame(height: 330)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.stroke, lineWidth: 1))
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 11) {
+                    HStack(spacing: 4) {
+                        Circle().fill(Color(hex: 0x38BDF8)).frame(width: 8, height: 8)
+                        Text("You").font(.system(size: 10.5, weight: .semibold, design: .rounded)).foregroundStyle(Color.textMuted).lineLimit(1)
+                    }
                     ForEach(IncidentsService.categories.filter { $0 != "All" }, id: \.self) { c in
                         HStack(spacing: 4) {
                             Circle().fill(incidentColor(c)).frame(width: 8, height: 8)
@@ -262,7 +330,7 @@ struct IncidentsView: View {
                 }
                 .padding(.vertical, 1)
             }
-            Text("Tap a pin or a row for the full record, source links, nearby live scanner audio and downloadable audio clips. Reports can lag and locations may be rounded to a block or intersection.")
+            Text("Blue target = your device location · tap a pin or a row for the full record, source links, nearby live scanner audio and downloadable audio clips. Reports can lag and locations may be rounded to a block or intersection.")
                 .font(.system(size: 11, weight: .medium, design: .rounded)).foregroundStyle(Color.textFaint).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -341,15 +409,41 @@ struct IncidentsView: View {
 
     // MARK: Loading
 
+    private func requestDeviceLocation() {
+        waitingForLocation = true
+        userLocation.requestLocation()
+        let status = userLocation.authorizationStatus
+        if status == .denied || status == .restricted {
+            waitingForLocation = false
+        } else if userLocation.authorizationStatus == .notDetermined {
+            // Authorization prompt is showing; reading the stored status alone is not enough to know whether a request is possible.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                if waitingForLocation && (userLocation.authorizationStatus == .authorizedWhenInUse || userLocation.authorizationStatus == .authorizedAlways) && userLocation.location == nil {
+                    userLocation.requestLocation()
+                }
+            }
+        }
+    }
+
     private func startNearest() async {
         var chosen = source
         var picked = ""
-        if let ip = try? await RadioCatalog.ipLocation(), let best = IncidentsService.nearest(toLat: ip.lat, lon: ip.lon) {
-            chosen = best
-            picked = "closest feed to your approximate IP location"
+        if let ip = try? await RadioCatalog.ipLocation() {
+            ipLocation = ip
+            if let best = IncidentsService.nearest(toLat: ip.lat, lon: ip.lon) {
+                chosen = best
+                picked = "closest feed to your approximate IP location"
+            }
         }
-        sourceID = chosen.id
-        await loadAsync(chosen, note: picked)
+        // Device location may already have arrived while the IP lookup was running.
+        if let loc = userLocation.location, let best = IncidentsService.nearest(toLat: loc.coordinate.latitude, lon: loc.coordinate.longitude) {
+            chosen = best
+            picked = String(format: "nearest live feed to your location (%.0f mi)", RadioCatalog.haversine(loc.coordinate.latitude, loc.coordinate.longitude, best.centerLat, best.centerLon))
+        }
+        if sourceID != chosen.id || incidents.isEmpty {
+            sourceID = chosen.id
+            await loadAsync(chosen, note: picked)
+        }
     }
 
     private func switchSource(_ src: IncidentSource) {
@@ -362,10 +456,62 @@ struct IncidentsView: View {
         category = "All"
         searchText = ""
         selected = nil
-        Task { await loadAsync(src) }
+        Task { await loadAsync(src, centerOnSource: true) }
     }
 
-    private func loadAsync(_ src: IncidentSource, note extraNote: String = "") async {
+    private func applyUserLocation(_ loc: CLLocation) async {
+        let lat = loc.coordinate.latitude
+        let lon = loc.coordinate.longitude
+        guard let best = IncidentsService.nearest(toLat: lat, lon: lon) else { return }
+        let dist = RadioCatalog.haversine(lat, lon, best.centerLat, best.centerLon)
+        let accuracy = max(0, loc.horizontalAccuracy)
+        let feedText = dist < 60 ? "nearest live feed: \(best.name)" : String(format: "nearest live feed: %@ (%.0f mi away)", best.name, dist)
+        locationSummary = String(format: "Device location active (accuracy ±%.0f m) · %.4f, %.4f · ", accuracy, lat, lon) + feedText
+        waitingForLocation = false
+        // If a feed load is already in flight, let it finish first so the loaded incidents match the source ID.
+        var waited = 0
+        while loading && waited < 80 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            waited += 1
+        }
+        if sourceID != best.id || incidents.isEmpty || error != nil {
+            sourceID = best.id
+            let noteText = String(format: "nearest to your location (%.0f mi)", dist)
+            await loadAsync(best, note: noteText)
+        } else {
+            focusCamera(for: best, centerOnSource: false)
+        }
+    }
+
+    private func focusCamera(for src: IncidentSource, centerOnSource: Bool) {
+        let anchor: (lat: Double, lon: Double)?
+        if centerOnSource {
+            anchor = nil
+        } else if let loc = userLocation.location {
+            anchor = (loc.coordinate.latitude, loc.coordinate.longitude)
+        } else if let ip = ipLocation {
+            anchor = (ip.lat, ip.lon)
+        } else {
+            anchor = nil
+        }
+        guard let a = anchor else {
+            camera = .region(MKCoordinateRegion(
+                center: CLLocationCoordinate2D(latitude: src.centerLat, longitude: src.centerLon),
+                span: MKCoordinateSpan(latitudeDelta: 0.42, longitudeDelta: 0.42)
+            ))
+            return
+        }
+        let dLat = abs(src.centerLat - a.lat)
+        let dLon = abs(src.centerLon - a.lon)
+        let spanLat = max(0.14, min(70, dLat * 1.8 + 0.14))
+        let spanLon = max(0.14, min(70, dLon * 1.8 + 0.14))
+        camera = .region(MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: (a.lat + src.centerLat) / 2, longitude: (a.lon + src.centerLon) / 2),
+            span: MKCoordinateSpan(latitudeDelta: spanLat, longitudeDelta: spanLon)
+        ))
+    }
+
+    private func loadAsync(_ src: IncidentSource, note extraNote: String = "", centerOnSource: Bool = false) async {
         guard !loading else { return }
         loading = true
         error = nil
@@ -376,10 +522,7 @@ struct IncidentsView: View {
             incidents = res.incidents
             error = res.error
             selected = nil
-            camera = .region(MKCoordinateRegion(
-                center: CLLocationCoordinate2D(latitude: src.centerLat, longitude: src.centerLon),
-                span: MKCoordinateSpan(latitudeDelta: 0.42, longitudeDelta: 0.42)
-            ))
+            focusCamera(for: src, centerOnSource: centerOnSource)
             if !res.incidents.isEmpty {
                 let parts = ["\(res.incidents.count) live record(s)", "updated \(shortClockNow())"]
                 note = (parts + (extraNote.isEmpty ? [] : [extraNote])).joined(separator: " · ")

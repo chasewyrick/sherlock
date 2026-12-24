@@ -44,6 +44,17 @@ struct RadioLocation: Equatable {
     var source: String
 }
 
+/// A user-created list of local scanner channels for one city/ZIP/address.
+struct LocalChannelGroup: Identifiable, Codable, Hashable {
+    var id: String
+    var label: String
+    var city: String
+    var state: String
+    var lat: Double
+    var lon: Double
+    var stations: [RadioStation]
+}
+
 // MARK: - Catalog
 
 /// Sendable projection of one Radio Browser station (safe to return from task-group child tasks).
@@ -367,6 +378,105 @@ enum RadioCatalog {
     static func removeCustom(_ st: RadioStation) {
         saveCustom(loadCustom().filter { $0.key != st.key })
         saveFavorites(loadFavorites().filter { $0.key != st.key })
+    }
+
+    // MARK: local channels by location
+
+    private static let localChannelsKey = "sherlock.radio.localChannels"
+
+    static func localChannelLabel(_ loc: RadioLocation) -> String {
+        let city = AppHTTP.collapse(loc.city)
+        let state = AppHTTP.collapse(loc.state)
+        if !city.isEmpty { return state.isEmpty ? city : "\(city), \(state)" }
+        let label = AppHTTP.collapse(loc.label)
+        return label.isEmpty ? String(format: "%.3f, %.3f", loc.lat, loc.lon) : label
+    }
+
+    static func localChannelID(_ loc: RadioLocation) -> String {
+        "\(AppHTTP.collapse(loc.city).lowercased())|\(AppHTTP.collapse(loc.state).lowercased())|\(String(format: "%.3f", loc.lat))|\(String(format: "%.3f", loc.lon))"
+    }
+
+    static func loadLocalGroups() -> [LocalChannelGroup] {
+        guard let data = UserDefaults.standard.data(forKey: localChannelsKey),
+              let list = try? JSONDecoder().decode([LocalChannelGroup].self, from: data) else { return [] }
+        return list
+    }
+
+    private static func saveLocalGroups(_ list: [LocalChannelGroup]) {
+        if let data = try? JSONEncoder().encode(Array(list.prefix(30))) {
+            UserDefaults.standard.set(data, forKey: localChannelsKey)
+        }
+    }
+
+    /// Adds a channel to the saved local list for a location. Returns false when that stream is already saved there.
+    @discardableResult
+    static func addLocalStation(_ raw: RadioStation, to loc: RadioLocation) -> Bool {
+        var st = raw
+        st.location = localChannelLabel(loc)
+        st.distanceMiles = nil
+        var groups = loadLocalGroups()
+        let gid = localChannelID(loc)
+        if let i = groups.firstIndex(where: { $0.id == gid }) {
+            if groups[i].stations.contains(where: { $0.key == st.key }) { return false }
+            groups[i].stations.append(st)
+        } else {
+            let group = LocalChannelGroup(id: gid, label: localChannelLabel(loc), city: loc.city, state: loc.state,
+                                          lat: loc.lat, lon: loc.lon, stations: [st])
+            groups.insert(group, at: 0)
+        }
+        saveLocalGroups(groups)
+        return true
+    }
+
+    static func removeLocalStation(_ st: RadioStation, groupID: String) {
+        var groups = loadLocalGroups()
+        guard let i = groups.firstIndex(where: { $0.id == groupID }) else { return }
+        groups[i].stations.removeAll { $0.key == st.key }
+        if groups[i].stations.isEmpty { groups.remove(at: i) }
+        saveLocalGroups(groups)
+    }
+
+    static func removeLocalGroup(_ id: String) {
+        saveLocalGroups(loadLocalGroups().filter { $0.id != id })
+    }
+
+    /// Public-safety streams near a location: within ~160 miles, then matching state/city, then nearest available.
+    static func localChannels(near loc: RadioLocation, directory: [RadioStation]) -> (stations: [RadioStation], note: String) {
+        let all = combined(near: loc, query: "", category: "All", directory: directory)
+            .filter { !$0.url.lowercased().contains(".m3u8") }
+        var local: [RadioStation] = []
+        var seen = Set<String>()
+        func add(_ st: RadioStation) {
+            if !seen.contains(st.key) { seen.insert(st.key); local.append(st) }
+        }
+        for st in all where (st.distanceMiles ?? 99999) <= 160 { add(st) }
+        if local.count < 3 {
+            let fullState = USStates.name(loc.state).lowercased()
+            let abbr = loc.state.lowercased()
+            for st in all {
+                if local.count >= 16 { break }
+                let s = st.state.lowercased()
+                let sameState = !s.isEmpty && ((!fullState.isEmpty && (s == fullState || s.contains(fullState) || fullState.contains(s))) || (!abbr.isEmpty && s == abbr))
+                let sameCity = !loc.city.isEmpty && (st.city.lowercased() == loc.city.lowercased() || st.displayLocation.lowercased().contains(loc.city.lowercased()))
+                if sameState || sameCity { add(st) }
+            }
+        }
+        if local.isEmpty {
+            let nearest = all.filter { $0.distanceMiles != nil }.sorted { ($0.distanceMiles ?? 0) < ($1.distanceMiles ?? 0) }
+            if nearest.isEmpty {
+                return ([], "No public-safety streams with a matching state, city or coordinates were returned by the directory right now. Try a nearby larger city, or add your own channel below.")
+            }
+            return (Array(nearest.prefix(5)), "No public-safety streams were listed within 160 miles or in the same state/city — showing the nearest available streams instead.")
+        }
+        local.sort { a, b in
+            switch (a.distanceMiles, b.distanceMiles) {
+            case let (x?, y?): return x < y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
+        }
+        return (Array(local.prefix(25)), "")
     }
 }
 
